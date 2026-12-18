@@ -1,7 +1,9 @@
 name: xr_kit
 description: "Android XR spatial UI for Flutter apps: capability checks, Home and Full Space transitions, and change events."
 version: 0.1.0-dev.1
-# Set repository: once the public repo exists. Publishing is manual only.
+repository: https://github.com/kevindmoore/xr_kit
+issue_tracker: https://github.com/kevindmoore/xr_kit/issues
+# Publishing is manual only.
 
 environment:
   sdk: ^3.14.0

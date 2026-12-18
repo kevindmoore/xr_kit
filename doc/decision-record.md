@@ -152,4 +152,7 @@ Still open:
   stream. `XrKit.dispose()` no longer awaits the cancel.
 - **Pigeon output is not `dart format`-stable.** Generated files are
   excluded from the format check, and Pigeon is pinned exactly so CI's
-  regenerate-and-diff check is deterministic.
+  regenerate-and-diff check is deterministic. The first GitHub CI run
+  failed because the committed `messages.g.dart` had been formatted (an
+  editor format-on-save); CI now runs `dart format` on the regenerated
+  file before diffing, so either state passes.

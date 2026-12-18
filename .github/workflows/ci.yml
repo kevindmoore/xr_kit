@@ -30,6 +30,8 @@ jobs:
       - name: Pigeon bindings are up to date
         run: |
           dart run pigeon --input pigeons/messages.dart
+          # Editors format the generated Dart on save, so compare formatted.
+          dart format lib/src/messages.g.dart
           git diff --exit-code -- lib/src/messages.g.dart \
             android/src/main/kotlin/com/mastertechsoftware/xr_kit/Messages.g.kt
 
