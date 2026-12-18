@@ -28,9 +28,21 @@ dependencies:
     path: ../xr_kit # not yet published to pub.dev
 ```
 
-No Activity or manifest changes are needed. The plugin's manifest declares
-`android.software.xr.api.spatial` as optional (`required="false"`), so the
-app still installs on phones.
+The plugin's manifest declares `android.software.xr.api.spatial` as optional
+(`required="false"`), so the app still installs on phones.
+
+**One manifest change is required.** Add `touchscreen|navigation|colorMode`
+to the `android:configChanges` of your `MainActivity` in
+`android/app/src/main/AndroidManifest.xml`:
+
+```xml
+android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|touchscreen|navigation|colorMode"
+```
+
+On the XREAL Aura, entering Full Space (and putting the glasses on or
+taking them off) changes the `touchscreen` configuration. Flutter's
+template doesn't handle it, so Android recreates the Activity, which
+destroys the Flutter engine and resets all Dart state.
 
 Optional: to launch straight into Full Space on XR devices, add this inside
 your `<activity>` in `android/app/src/main/AndroidManifest.xml`:
@@ -73,7 +85,9 @@ await xr.dispose(); // safe to call more than once
   `openXrSupported` / `openXrVersion`.
 - **Current state:** `spaceMode` (`unavailable`, `unknown`, `home`,
   `full`), `activityAttached`, and `sessionMessage` (why the XR session
-  isn't running, if it isn't).
+  isn't running, if it isn't). The session starts asynchronously, so a
+  query right at launch can return `unknown` with no `sessionMessage`;
+  listen to `capabilityChanges` for the settled value.
 - **Allowed now:** `canRequestFullSpace`, `canRequestHomeSpace`.
 
 ### Errors
@@ -116,7 +130,9 @@ The plugin holds one Jetpack XR `Session` per attached Activity and rebuilds
 it after configuration changes. Your Flutter UI keeps rendering in the
 Activity's own window, which is the main panel in Full Space, so widget state
 survives transitions. The current mode comes from the `SPATIAL_UI` spatial
-capability, which is present only in Full Space. Rendering stays native; only
+capability, which is present only in Full Space. Because the system shows no
+window controls in Full Space, the plugin adds move and resize handles to the
+main panel itself. Rendering stays native; only
 small snapshots cross the Pigeon bridge.
 
 ## Example
@@ -131,11 +147,14 @@ changes and errors). Its README lists the hardware checklist.
 | Device | Android | Result |
 | --- | --- | --- |
 | Pixel 5 | 14 | Fallback verified: capabilities, `unsupported` errors, repeated create and dispose |
-| XREAL Aura | — | **Untested** |
+| XREAL Aura (`UXP4.261012.001.O5`) | 14 | Session starts; 10 Home ↔ Full round trips with one change event each, no Activity recreation. Input, move and resize work in both spaces; state survives the round trip |
 
 ## Limitations
 
-- One main panel only. Secondary panels and orbiters are not available yet.
+- One extra panel, experimental (`openExperimentalPanel`): Full Space only,
+  runs in its own Flutter engine and isolate (no shared Dart objects), and
+  costs roughly an engine's memory. Verified on the Aura in both render
+  modes. Orbiters are not available yet.
 - Poses, anchors, hand tracking, camera, spatial audio and 3D content are
   not covered.
 - The Activity is assumed to be the default `FlutterActivity` with one
@@ -145,9 +164,14 @@ changes and errors). Its README lists the hardware checklist.
 
 | Symptom | Check |
 | --- | --- |
-| `spaceMode` is `unknown` on an XR device | Read `sessionMessage`; the XR runtime APK may be missing or outdated |
+| `spaceMode` is `unknown` on an XR device | Right at launch this is normal while the session starts; wait for a capability change. If it stays, read `sessionMessage`; the XR runtime APK may be missing or outdated |
 | `schemaMismatch` | Do a full rebuild (`flutter clean`), not a hot restart, after updating xr_kit |
 | Mode change never arrives | Check `adb logcat -s XrKit` and the example's Events tab |
+| App state resets when entering Full Space or putting the glasses on | The Activity is being recreated. Add `touchscreen\|navigation\|colorMode` to `android:configChanges` (see Install). `adb logcat -b events \| grep wm_relaunch` confirms it |
+| Panel can't be moved or resized in Full Space | Android XR draws no window controls there; xr_kit adds its own. Look for `Panel controls added: 2 of 2` in `adb logcat -s XrKit` |
+| Release build fails in R8 with `Missing class com.android.extensions.xr...` | Those classes ship on the device. xr_kit's consumer rules cover them; if you use your own `proguard-rules.pro` without consumer rules, add `-dontwarn com.android.extensions.xr.**` |
+| `adb install` drops the device partway (Aura puck over USB) | Small commands work but large transfers cut out. Install arm64 only (`--target-platform android-arm64`), try another cable or port, or use Wi-Fi debugging: `adb tcpip 5555`, then `adb connect <puck-ip>:5555` |
+| Tapping looks right but list rows do nothing in Panel Lab | Expected: the rows are only there to test scrolling |
 
 ## Development
 
@@ -156,6 +180,10 @@ dart run pigeon --input pigeons/messages.dart   # regenerate Dart and Kotlin tog
 flutter test                                    # Dart unit tests
 cd example && flutter test                      # widget tests with the fake
 cd example/android && ./gradlew :xr_kit:testDebugUnitTest   # Kotlin tests
+
+# On an XR device (serial from `adb devices`):
+cd example && flutter test integration_test -d <serial> --dart-define=XR_ROUND_TRIPS=10
+tool/aura_lifecycle.sh <serial>                 # suspend/resume and cold starts
 ```
 
 When a bridge message changes, bump `kXrKitSchemaVersion` in

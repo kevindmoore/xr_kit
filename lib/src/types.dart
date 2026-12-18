@@ -1,0 +1,222 @@
+import 'package:flutter/foundation.dart';
+
+/// Bridge schema version. Must match `XrKitPlugin.SCHEMA_VERSION` in Kotlin.
+const int kXrKitSchemaVersion = 2;
+
+/// Spatial mode of the current Activity.
+enum XrSpaceMode {
+  /// The device has no Android XR spatial support.
+  unavailable,
+
+  /// The device supports spatial UI but no XR session is running (Activity
+  /// detached, or session creation failed; see
+  /// [XrCapabilities.sessionMessage]).
+  unknown,
+
+  /// The app shares space with other apps (Home Space).
+  home,
+
+  /// The app has the whole environment (Full Space).
+  full,
+}
+
+/// Immutable snapshot of what the device and current Activity can do.
+///
+/// Hardware support ([spatialApiSupported]) is separate from the current
+/// state ([spaceMode], [activityAttached]) and from what may be requested
+/// right now ([canRequestFullSpace], [canRequestHomeSpace]).
+@immutable
+class XrCapabilities {
+  const XrCapabilities({
+    required this.spatialApiSupported,
+    required this.spatialApiVersion,
+    required this.openXrSupported,
+    required this.openXrVersion,
+    required this.activityAttached,
+    required this.spaceMode,
+    required this.canRequestFullSpace,
+    required this.canRequestHomeSpace,
+    required this.sdkInt,
+    required this.deviceModel,
+    this.sessionMessage,
+  });
+
+  /// Reported where the Android host is not present (any non-Android platform).
+  static const XrCapabilities unavailable = XrCapabilities(
+    spatialApiSupported: false,
+    spatialApiVersion: 0,
+    openXrSupported: false,
+    openXrVersion: 0,
+    activityAttached: false,
+    spaceMode: XrSpaceMode.unavailable,
+    canRequestFullSpace: false,
+    canRequestHomeSpace: false,
+    sdkInt: 0,
+    deviceModel: '',
+  );
+
+  /// The device declares `android.software.xr.api.spatial`.
+  final bool spatialApiSupported;
+
+  /// Version of the spatial feature, or 0 when unsupported.
+  final int spatialApiVersion;
+
+  /// The device declares `android.software.xr.api.openxr`.
+  final bool openXrSupported;
+
+  /// Version of the OpenXR feature, or 0 when unsupported.
+  final int openXrVersion;
+
+  /// An Activity is attached to the Flutter engine.
+  final bool activityAttached;
+
+  final XrSpaceMode spaceMode;
+  final bool canRequestFullSpace;
+  final bool canRequestHomeSpace;
+
+  /// Android `Build.VERSION.SDK_INT`, or 0 off Android.
+  final int sdkInt;
+
+  /// Android `Build.MODEL`, or empty off Android.
+  final String deviceModel;
+
+  /// Why the XR session is not running on a spatial device, if known.
+  final String? sessionMessage;
+
+  /// True on Android XR hardware, whatever the current mode.
+  bool get isXrDevice => spatialApiSupported;
+
+  XrCapabilities copyWith({
+    bool? spatialApiSupported,
+    int? spatialApiVersion,
+    bool? openXrSupported,
+    int? openXrVersion,
+    bool? activityAttached,
+    XrSpaceMode? spaceMode,
+    bool? canRequestFullSpace,
+    bool? canRequestHomeSpace,
+    int? sdkInt,
+    String? deviceModel,
+    String? sessionMessage,
+  }) {
+    return XrCapabilities(
+      spatialApiSupported: spatialApiSupported ?? this.spatialApiSupported,
+      spatialApiVersion: spatialApiVersion ?? this.spatialApiVersion,
+      openXrSupported: openXrSupported ?? this.openXrSupported,
+      openXrVersion: openXrVersion ?? this.openXrVersion,
+      activityAttached: activityAttached ?? this.activityAttached,
+      spaceMode: spaceMode ?? this.spaceMode,
+      canRequestFullSpace: canRequestFullSpace ?? this.canRequestFullSpace,
+      canRequestHomeSpace: canRequestHomeSpace ?? this.canRequestHomeSpace,
+      sdkInt: sdkInt ?? this.sdkInt,
+      deviceModel: deviceModel ?? this.deviceModel,
+      sessionMessage: sessionMessage ?? this.sessionMessage,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is XrCapabilities &&
+      other.spatialApiSupported == spatialApiSupported &&
+      other.spatialApiVersion == spatialApiVersion &&
+      other.openXrSupported == openXrSupported &&
+      other.openXrVersion == openXrVersion &&
+      other.activityAttached == activityAttached &&
+      other.spaceMode == spaceMode &&
+      other.canRequestFullSpace == canRequestFullSpace &&
+      other.canRequestHomeSpace == canRequestHomeSpace &&
+      other.sdkInt == sdkInt &&
+      other.deviceModel == deviceModel &&
+      other.sessionMessage == sessionMessage;
+
+  @override
+  int get hashCode => Object.hash(
+    spatialApiSupported,
+    spatialApiVersion,
+    openXrSupported,
+    openXrVersion,
+    activityAttached,
+    spaceMode,
+    canRequestFullSpace,
+    canRequestHomeSpace,
+    sdkInt,
+    deviceModel,
+    sessionMessage,
+  );
+
+  @override
+  String toString() =>
+      'XrCapabilities(spatial: $spatialApiSupported v$spatialApiVersion, '
+      'openXr: $openXrSupported v$openXrVersion, '
+      'activityAttached: $activityAttached, mode: ${spaceMode.name}, '
+      'canRequestFull: $canRequestFullSpace, canRequestHome: $canRequestHomeSpace, '
+      'sdk: $sdkInt, model: $deviceModel'
+      '${sessionMessage == null ? '' : ', session: $sessionMessage'})';
+}
+
+/// Why an xr_kit request failed.
+enum XrErrorCode {
+  /// The device or this version of xr_kit cannot do it.
+  unsupported,
+
+  /// A required permission was denied.
+  permissionDenied,
+
+  /// No Activity is attached to the Flutter engine.
+  activityDetached,
+
+  /// The XR session ended or was lost.
+  sessionLost,
+
+  /// The Dart and native halves of xr_kit disagree on the bridge schema.
+  schemaMismatch,
+
+  /// Any other native failure. See [XrException.message].
+  unknown,
+}
+
+/// Typed failure from xr_kit.
+class XrException implements Exception {
+  const XrException(this.code, [this.message]);
+
+  final XrErrorCode code;
+  final String? message;
+
+  @override
+  String toString() => message == null
+      ? 'XrException(${code.name})'
+      : 'XrException(${code.name}): $message';
+}
+
+/// How an experimental secondary panel's Flutter view renders.
+enum XrPanelRenderMode {
+  /// A `SurfaceView`. Flutter's default on Android.
+  surface,
+
+  /// A `TextureView`. Composited with the view tree; can help when a
+  /// surface doesn't show inside a spatial panel.
+  texture,
+}
+
+/// Result of [XrKit.openExperimentalPanel].
+///
+/// Experimental (plan row 06). The API may change or be removed.
+class XrExperimentalPanel {
+  const XrExperimentalPanel({
+    required this.startup,
+    required this.widthPx,
+    required this.heightPx,
+    required this.renderMode,
+  });
+
+  /// From the request until the panel's first Flutter frame.
+  final Duration startup;
+  final int widthPx;
+  final int heightPx;
+  final XrPanelRenderMode renderMode;
+
+  @override
+  String toString() =>
+      'XrExperimentalPanel(${renderMode.name}, ${widthPx}x$heightPx, '
+      'first frame ${startup.inMilliseconds} ms)';
+}

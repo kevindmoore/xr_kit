@@ -1,0 +1,78 @@
+# Checks every push and pull request. Publishing is never automated.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Plugin dependencies
+        run: flutter pub get
+
+      - name: Pigeon bindings are up to date
+        run: |
+          dart run pigeon --input pigeons/messages.dart
+          git diff --exit-code -- lib/src/messages.g.dart \
+            android/src/main/kotlin/com/mastertechsoftware/xr_kit/Messages.g.kt
+
+      - name: Formatting (generated *.g.dart excluded; Pigeon output is checked above)
+        run: |
+          dart format --output=none --set-exit-if-changed \
+            $(find lib test example/lib example/test example/integration_test \
+              -name '*.dart' ! -name '*.g.dart')
+
+      - name: Analyze plugin
+        run: flutter analyze
+
+      - name: Dart unit tests
+        run: flutter test
+
+      - name: Example dependencies
+        working-directory: example
+        run: flutter pub get
+
+      - name: Analyze example
+        working-directory: example
+        run: flutter analyze
+
+      - name: Example widget tests
+        working-directory: example
+        run: flutter test
+
+      - name: Jarvis mock (first consumer) analyze and tests
+        working-directory: jarvis_mock
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build example APK
+        working-directory: example
+        # Release, so R8 shrinking runs; it fails without android/consumer-rules.pro.
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Kotlin unit tests
+        working-directory: example/android
+        run: ./gradlew :xr_kit:testDebugUnitTest
+
+      - name: Publish dry run
+        # Warns about a missing repository URL until the repo is public.
+        run: flutter pub publish --dry-run || true

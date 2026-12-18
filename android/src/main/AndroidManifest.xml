@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  package="com.mastertechsoftware.xr_kit">
+
+  <!-- Spatial UI is used when present; phones without it still install the app. -->
+  <uses-feature
+    android:name="android.software.xr.api.spatial"
+    android:required="false" />
+</manifest>
