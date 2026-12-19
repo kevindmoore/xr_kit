@@ -126,6 +126,29 @@ enum SpaceModeMessage {
 /// How the secondary panel's FlutterView renders.
 enum PanelRenderModeMessage { surface, texture }
 
+/// Which edge of the main panel the secondary panel sits against.
+enum PanelPlacementMessage { right, left, above, below }
+
+/// Runtime permissions xr_kit can request.
+enum XrPermissionMessage {
+  /// `android.permission.HEAD_TRACKING`: head pose.
+  headTracking,
+
+  /// `android.permission.SCENE_UNDERSTANDING_COARSE`: anchors.
+  sceneUnderstanding,
+
+  /// `android.permission.HAND_TRACKING`: hand joints.
+  handTracking,
+}
+
+enum HandSideMessage { left, right }
+
+enum TrackingStateMessage { tracking, paused, stopped }
+
+enum PlaneTypeMessage { horizontalUp, horizontalDown, vertical }
+
+enum PlaneLabelMessage { unknown, wall, floor, ceiling, table }
+
 /// Immutable snapshot of what the device and current Activity can do.
 class CapabilitiesMessage {
   CapabilitiesMessage({
@@ -244,14 +267,455 @@ class CapabilitiesMessage {
   }
 }
 
+/// One hand. [joints] holds 7 numbers per joint (px, py, pz, qx, qy, qz,
+/// qw) in Jetpack XR's `HandJointType` order (palm, wrist, then thumb to
+/// little finger, metacarpal to tip): 26 joints, 182 numbers. Empty when
+/// the hand isn't tracked.
+class HandMessage {
+  HandMessage({
+    required this.side,
+    required this.trackingState,
+    required this.joints,
+  });
+
+  HandSideMessage side;
+
+  TrackingStateMessage trackingState;
+
+  List<double> joints;
+
+  List<Object?> _toList() {
+    return <Object?>[side, trackingState, joints];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static HandMessage decode(Object result) {
+    result as List<Object?>;
+    return HandMessage(
+      side: result[0]! as HandSideMessage,
+      trackingState: result[1]! as TrackingStateMessage,
+      joints: (result[2]! as List<Object?>).cast<double>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! HandMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(side, other.side) &&
+        _deepEquals(trackingState, other.trackingState) &&
+        _deepEquals(joints, other.joints);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'HandMessage(side: $side, trackingState: $trackingState, joints: $joints)';
+  }
+}
+
+/// Position in meters and orientation as a unit quaternion, in the
+/// session's perception (world) space: +x right, +y up, -z forward.
+class PoseMessage {
+  PoseMessage({
+    required this.px,
+    required this.py,
+    required this.pz,
+    required this.qx,
+    required this.qy,
+    required this.qz,
+    required this.qw,
+  });
+
+  double px;
+
+  double py;
+
+  double pz;
+
+  double qx;
+
+  double qy;
+
+  double qz;
+
+  double qw;
+
+  List<Object?> _toList() {
+    return <Object?>[px, py, pz, qx, qy, qz, qw];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PoseMessage decode(Object result) {
+    result as List<Object?>;
+    return PoseMessage(
+      px: result[0]! as double,
+      py: result[1]! as double,
+      pz: result[2]! as double,
+      qx: result[3]! as double,
+      qy: result[4]! as double,
+      qz: result[5]! as double,
+      qw: result[6]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PoseMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(px, other.px) &&
+        _deepEquals(py, other.py) &&
+        _deepEquals(pz, other.pz) &&
+        _deepEquals(qx, other.qx) &&
+        _deepEquals(qy, other.qy) &&
+        _deepEquals(qz, other.qz) &&
+        _deepEquals(qw, other.qw);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PoseMessage(px: $px, py: $py, pz: $pz, qx: $qx, qy: $qy, qz: $qz, qw: $qw)';
+  }
+}
+
+class TrackedPoseMessage {
+  TrackedPoseMessage({required this.pose, required this.trackingState});
+
+  PoseMessage pose;
+
+  TrackingStateMessage trackingState;
+
+  List<Object?> _toList() {
+    return <Object?>[pose, trackingState];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static TrackedPoseMessage decode(Object result) {
+    result as List<Object?>;
+    return TrackedPoseMessage(
+      pose: result[0]! as PoseMessage,
+      trackingState: result[1]! as TrackingStateMessage,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TrackedPoseMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(pose, other.pose) &&
+        _deepEquals(trackingState, other.trackingState);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'TrackedPoseMessage(pose: $pose, trackingState: $trackingState)';
+  }
+}
+
+class AnchorMessage {
+  AnchorMessage({
+    required this.id,
+    required this.pose,
+    required this.trackingState,
+  });
+
+  String id;
+
+  PoseMessage pose;
+
+  TrackingStateMessage trackingState;
+
+  List<Object?> _toList() {
+    return <Object?>[id, pose, trackingState];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static AnchorMessage decode(Object result) {
+    result as List<Object?>;
+    return AnchorMessage(
+      id: result[0]! as String,
+      pose: result[1]! as PoseMessage,
+      trackingState: result[2]! as TrackingStateMessage,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! AnchorMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(pose, other.pose) &&
+        _deepEquals(trackingState, other.trackingState);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'AnchorMessage(id: $id, pose: $pose, trackingState: $trackingState)';
+  }
+}
+
+/// A detected flat surface. [centerPose] is in perception space, with +y
+/// along the surface normal. [width] and [depth] are the extents along the
+/// center pose's x and z. [polygon] is the outline as x, z pairs in the
+/// center pose's frame.
+class PlaneMessage {
+  PlaneMessage({
+    required this.id,
+    required this.type,
+    required this.label,
+    required this.centerPose,
+    required this.width,
+    required this.depth,
+    required this.polygon,
+    required this.trackingState,
+  });
+
+  String id;
+
+  PlaneTypeMessage type;
+
+  PlaneLabelMessage label;
+
+  PoseMessage centerPose;
+
+  double width;
+
+  double depth;
+
+  List<double> polygon;
+
+  TrackingStateMessage trackingState;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      type,
+      label,
+      centerPose,
+      width,
+      depth,
+      polygon,
+      trackingState,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static PlaneMessage decode(Object result) {
+    result as List<Object?>;
+    return PlaneMessage(
+      id: result[0]! as String,
+      type: result[1]! as PlaneTypeMessage,
+      label: result[2]! as PlaneLabelMessage,
+      centerPose: result[3]! as PoseMessage,
+      width: result[4]! as double,
+      depth: result[5]! as double,
+      polygon: (result[6]! as List<Object?>).cast<double>(),
+      trackingState: result[7]! as TrackingStateMessage,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PlaneMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(type, other.type) &&
+        _deepEquals(label, other.label) &&
+        _deepEquals(centerPose, other.centerPose) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(depth, other.depth) &&
+        _deepEquals(polygon, other.polygon) &&
+        _deepEquals(trackingState, other.trackingState);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'PlaneMessage(id: $id, type: $type, label: $label, centerPose: $centerPose, width: $width, depth: $depth, polygon: $polygon, trackingState: $trackingState)';
+  }
+}
+
+/// A sound that started playing.
+class SoundStreamMessage {
+  SoundStreamMessage({required this.streamId, required this.spatial});
+
+  int streamId;
+
+  /// False when the system can't spatialize it and it plays as plain
+  /// stereo instead.
+  bool spatial;
+
+  List<Object?> _toList() {
+    return <Object?>[streamId, spatial];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static SoundStreamMessage decode(Object result) {
+    result as List<Object?>;
+    return SoundStreamMessage(
+      streamId: result[0]! as int,
+      spatial: result[1]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SoundStreamMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(streamId, other.streamId) &&
+        _deepEquals(spatial, other.spatial);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'SoundStreamMessage(streamId: $streamId, spatial: $spatial)';
+  }
+}
+
+/// A placed copy of a 3D model. Size is the model's bounding box in its
+/// own units (meters for glTF), before the instance's scale.
+class ModelInstanceMessage {
+  ModelInstanceMessage({
+    required this.id,
+    required this.width,
+    required this.height,
+    required this.depth,
+  });
+
+  String id;
+
+  double width;
+
+  double height;
+
+  double depth;
+
+  List<Object?> _toList() {
+    return <Object?>[id, width, height, depth];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static ModelInstanceMessage decode(Object result) {
+    result as List<Object?>;
+    return ModelInstanceMessage(
+      id: result[0]! as String,
+      width: result[1]! as double,
+      height: result[2]! as double,
+      depth: result[3]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ModelInstanceMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(depth, other.depth);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ModelInstanceMessage(id: $id, width: $width, height: $height, depth: $depth)';
+  }
+}
+
 /// Result of opening the experimental secondary panel.
 class SecondaryPanelMessage {
   SecondaryPanelMessage({
+    required this.id,
     required this.startupMs,
     required this.widthPx,
     required this.heightPx,
     required this.renderMode,
+    required this.placement,
   });
+
+  /// The caller-chosen id the panel was opened with.
+  String id;
 
   /// From the request until the panel's first Flutter frame.
   int startupMs;
@@ -262,8 +726,10 @@ class SecondaryPanelMessage {
 
   PanelRenderModeMessage renderMode;
 
+  PanelPlacementMessage placement;
+
   List<Object?> _toList() {
-    return <Object?>[startupMs, widthPx, heightPx, renderMode];
+    return <Object?>[id, startupMs, widthPx, heightPx, renderMode, placement];
   }
 
   Object encode() {
@@ -273,10 +739,12 @@ class SecondaryPanelMessage {
   static SecondaryPanelMessage decode(Object result) {
     result as List<Object?>;
     return SecondaryPanelMessage(
-      startupMs: result[0]! as int,
-      widthPx: result[1]! as int,
-      heightPx: result[2]! as int,
-      renderMode: result[3]! as PanelRenderModeMessage,
+      id: result[0]! as String,
+      startupMs: result[1]! as int,
+      widthPx: result[2]! as int,
+      heightPx: result[3]! as int,
+      renderMode: result[4]! as PanelRenderModeMessage,
+      placement: result[5]! as PanelPlacementMessage,
     );
   }
 
@@ -289,10 +757,12 @@ class SecondaryPanelMessage {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(startupMs, other.startupMs) &&
+    return _deepEquals(id, other.id) &&
+        _deepEquals(startupMs, other.startupMs) &&
         _deepEquals(widthPx, other.widthPx) &&
         _deepEquals(heightPx, other.heightPx) &&
-        _deepEquals(renderMode, other.renderMode);
+        _deepEquals(renderMode, other.renderMode) &&
+        _deepEquals(placement, other.placement);
   }
 
   @override
@@ -301,7 +771,7 @@ class SecondaryPanelMessage {
 
   @override
   String toString() {
-    return 'SecondaryPanelMessage(startupMs: $startupMs, widthPx: $widthPx, heightPx: $heightPx, renderMode: $renderMode)';
+    return 'SecondaryPanelMessage(id: $id, startupMs: $startupMs, widthPx: $widthPx, heightPx: $heightPx, renderMode: $renderMode, placement: $placement)';
   }
 }
 
@@ -318,11 +788,50 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is PanelRenderModeMessage) {
       buffer.putUint8(130);
       writeValue(buffer, value.index);
-    } else if (value is CapabilitiesMessage) {
+    } else if (value is PanelPlacementMessage) {
       buffer.putUint8(131);
+      writeValue(buffer, value.index);
+    } else if (value is XrPermissionMessage) {
+      buffer.putUint8(132);
+      writeValue(buffer, value.index);
+    } else if (value is HandSideMessage) {
+      buffer.putUint8(133);
+      writeValue(buffer, value.index);
+    } else if (value is TrackingStateMessage) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.index);
+    } else if (value is PlaneTypeMessage) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.index);
+    } else if (value is PlaneLabelMessage) {
+      buffer.putUint8(136);
+      writeValue(buffer, value.index);
+    } else if (value is CapabilitiesMessage) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
+    } else if (value is HandMessage) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    } else if (value is PoseMessage) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    } else if (value is TrackedPoseMessage) {
+      buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    } else if (value is AnchorMessage) {
+      buffer.putUint8(141);
+      writeValue(buffer, value.encode());
+    } else if (value is PlaneMessage) {
+      buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    } else if (value is SoundStreamMessage) {
+      buffer.putUint8(143);
+      writeValue(buffer, value.encode());
+    } else if (value is ModelInstanceMessage) {
+      buffer.putUint8(144);
       writeValue(buffer, value.encode());
     } else if (value is SecondaryPanelMessage) {
-      buffer.putUint8(132);
+      buffer.putUint8(145);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -339,8 +848,40 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : PanelRenderModeMessage.values[value];
       case 131:
-        return CapabilitiesMessage.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PanelPlacementMessage.values[value];
       case 132:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : XrPermissionMessage.values[value];
+      case 133:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : HandSideMessage.values[value];
+      case 134:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TrackingStateMessage.values[value];
+      case 135:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PlaneTypeMessage.values[value];
+      case 136:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PlaneLabelMessage.values[value];
+      case 137:
+        return CapabilitiesMessage.decode(readValue(buffer)!);
+      case 138:
+        return HandMessage.decode(readValue(buffer)!);
+      case 139:
+        return PoseMessage.decode(readValue(buffer)!);
+      case 140:
+        return TrackedPoseMessage.decode(readValue(buffer)!);
+      case 141:
+        return AnchorMessage.decode(readValue(buffer)!);
+      case 142:
+        return PlaneMessage.decode(readValue(buffer)!);
+      case 143:
+        return SoundStreamMessage.decode(readValue(buffer)!);
+      case 144:
+        return ModelInstanceMessage.decode(readValue(buffer)!);
+      case 145:
         return SecondaryPanelMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -419,12 +960,18 @@ class XrKitHostApi {
   }
 
   /// Experimental (plan row 06): runs [entrypoint] in a second Flutter
-  /// engine and shows it in its own panel beside the main panel. Full Space
-  /// only. Completes after the panel's first frame.
+  /// engine and shows it in its own panel against one edge of the main
+  /// panel ([placement]), sized [widthPx] x [heightPx]. Full Space only.
+  /// Completes after the panel's first frame. Opening with an [id] that is
+  /// already open replaces that panel; different ids open side by side.
   Future<SecondaryPanelMessage> openSecondaryPanel(
+    String id,
     String entrypoint,
     String? libraryUri,
     PanelRenderModeMessage renderMode,
+    PanelPlacementMessage placement,
+    int widthPx,
+    int heightPx,
   ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.xr_kit.XrKitHostApi.openSecondaryPanel$pigeonVar_messageChannelSuffix';
@@ -434,7 +981,15 @@ class XrKitHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[entrypoint, libraryUri, renderMode],
+      <Object?>[
+        id,
+        entrypoint,
+        libraryUri,
+        renderMode,
+        placement,
+        widthPx,
+        heightPx,
+      ],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
@@ -445,8 +1000,9 @@ class XrKitHostApi {
     return pigeonVar_replyValue! as SecondaryPanelMessage;
   }
 
-  /// Closes the secondary panel and destroys its engine. No-op when closed.
-  Future<void> closeSecondaryPanel() async {
+  /// Closes the panel with [id] and destroys its engine, or every panel
+  /// when [id] is null. No-op when nothing matches.
+  Future<void> closeSecondaryPanel(String? id) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.xr_kit.XrKitHostApi.closeSecondaryPanel$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -454,7 +1010,462 @@ class XrKitHostApi {
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// True when [permission] is already granted.
+  Future<bool> hasPermission(XrPermissionMessage permission) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.hasPermission$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[permission],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Shows the system prompt when needed. Completes with the result.
+  Future<bool> requestPermission(XrPermissionMessage permission) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.requestPermission$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[permission],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// The head (device) pose now. Turns on device tracking the first time.
+  Future<TrackedPoseMessage> getHeadPose() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getHeadPose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as TrackedPoseMessage;
+  }
+
+  /// The [side] hand now. Turns on hand tracking the first time.
+  Future<HandMessage> getHand(HandSideMessage side) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getHand$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[side],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as HandMessage;
+  }
+
+  /// Creates an anchor at [pose] (perception space). With a [label], also
+  /// shows a small marker panel with that text at the anchor.
+  Future<AnchorMessage> createAnchor(PoseMessage pose, String? label) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.createAnchor$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[pose, label],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as AnchorMessage;
+  }
+
+  /// Surfaces detected so far, without those merged into others. The first
+  /// call turns on plane detection, so it may return few or none at first.
+  Future<List<PlaneMessage>> getPlanes() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getPlanes$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<PlaneMessage>();
+  }
+
+  /// Latest pose of anchor [id], or null when there is no such anchor.
+  Future<AnchorMessage?> getAnchor(String id) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getAnchor$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as AnchorMessage?;
+  }
+
+  /// Detaches anchor [id], or every anchor when [id] is null.
+  Future<void> detachAnchor(String? id) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.detachAnchor$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Loads a short sound from a Flutter [asset] key or a file [path]
+  /// (exactly one is set). Completes with its id once it can play.
+  Future<int> loadSound(String? asset, String? path) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.loadSound$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[asset, path],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as int;
+  }
+
+  /// Plays sound [soundId] from anchor [anchorId], or from the main panel
+  /// when null. [volume] is 0 to 1.
+  Future<SoundStreamMessage> playSound(
+    int soundId,
+    String? anchorId,
+    double volume,
+    bool loop,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.playSound$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[soundId, anchorId, volume, loop],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as SoundStreamMessage;
+  }
+
+  /// Stops one playing stream. No-op when it has already ended.
+  Future<void> stopSound(int streamId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.stopSound$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[streamId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Unloads sound [soundId], or every sound when null.
+  Future<void> unloadSound(int? soundId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.unloadSound$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[soundId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Loads a glTF 2.0 model (.glb or .gltf) from a Flutter [asset] key or a
+  /// file [path] (exactly one is set). Completes with its id.
+  Future<int> loadModel(String? asset, String? path) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.loadModel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[asset, path],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as int;
+  }
+
+  /// Places a copy of model [modelId] at [pose], scaled by [scale]. The
+  /// pose is relative to anchor [anchorId] when set (the model then moves
+  /// with the anchor), otherwise it's in perception space.
+  Future<ModelInstanceMessage> placeModel(
+    int modelId,
+    PoseMessage pose,
+    String? anchorId,
+    double scale,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.placeModel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[modelId, pose, anchorId, scale],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as ModelInstanceMessage;
+  }
+
+  /// Moves placed model [instanceId] to [pose] (same space it was placed
+  /// in) and sets its [scale].
+  Future<void> moveModel(
+    String instanceId,
+    PoseMessage pose,
+    double scale,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.moveModel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[instanceId, pose, scale],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Removes placed model [instanceId], or every placed model when null.
+  Future<void> removeModel(String? instanceId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.removeModel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[instanceId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Unloads model [modelId] and removes its placed copies, or unloads
+  /// every model when null.
+  Future<void> unloadModel(int? modelId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.unloadModel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[modelId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Surrounds the user with loaded model [modelId] as the app's
+  /// environment (Full Space), or restores the system default when null.
+  Future<void> setEnvironment(int? modelId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.setEnvironment$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[modelId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Asks for passthrough at [opacity] (0 = none, 1 = full), or drops the
+  /// app's preference when null. The system may not honor it.
+  Future<void> setPassthroughOpacity(double? opacity) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.setPassthroughOpacity$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[opacity],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Passthrough opacity the system is using now (0 to 1).
+  Future<double> getPassthroughOpacity() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getPassthroughOpacity$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as double;
+  }
+
+  /// Whether panels hide whatever is behind them in depth (the default).
+  /// xr_kit turns this off the first time it shows an anchor marker,
+  /// because markers flicker with it on, unless the app has set it here.
+  Future<void> setPanelDepthTest(bool enabled) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.setPanelDepthTest$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[enabled],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
       pigeonVar_replyList,

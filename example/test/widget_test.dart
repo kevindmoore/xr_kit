@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xr_kit/testing/fake_xr_kit_platform.dart';
@@ -6,6 +8,15 @@ import 'package:xr_kit_example/main.dart';
 import 'package:xr_kit_example/second_panel.dart';
 
 Future<void> _openTab(WidgetTester tester, String label) async {
+  if (label == 'Tracking') {
+    // The Tracking list is long and lazily built, so rows far from the
+    // scroll position don't exist. A tall window builds all of it, so tests
+    // don't break each time a section is added.
+    tester.view.physicalSize = const Size(1000, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+  }
   await tester.tap(
     find.descendant(of: find.byType(NavigationBar), matching: find.text(label)),
   );
@@ -178,12 +189,89 @@ void main() {
     await tester.tap(find.byKey(const Key('openPanelTexture')));
     await tester.pumpAndSettle();
     expect(fake.experimentalEntrypoint, 'secondPanelMain');
-    expect(find.text('Open: texture, first frame in 1 ms'), findsOneWidget);
+    expect(
+      find.text('Open: side, texture, right, first frame in 1 ms'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const Key('closePanel')));
     await tester.pumpAndSettle();
     expect(fake.experimentalPanel, isNull);
-    expect(find.text('No second panel open'), findsOneWidget);
+    expect(find.text('No extra panels open'), findsOneWidget);
+  });
+
+  testWidgets('placement choice and the toolbar reach the host', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Diagnostics');
+    await _scrollTo(tester, 'diagnosticsList', 'autoOpenPanel');
+    await tester.tap(find.byKey(const Key('autoOpenPanel')));
+    await tester.pumpAndSettle();
+    await fake.requestFullSpace();
+    await tester.pumpAndSettle();
+
+    await _scrollTo(tester, 'diagnosticsList', 'panelPlacement');
+    await tester.tap(find.text('left'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('openPanelSurface')));
+    await tester.pumpAndSettle();
+    expect(fake.experimentalPanel?.placement, XrPanelPlacement.left);
+    expect(
+      (fake.experimentalPanel?.widthPx, fake.experimentalPanel?.heightPx),
+      (720, 900),
+    );
+
+    await tester.tap(find.byKey(const Key('openToolbar')));
+    await tester.pumpAndSettle();
+    expect(fake.experimentalEntrypoint, toolbarEntrypoint);
+    expect(fake.experimentalPanel?.placement, XrPanelPlacement.below);
+    expect(
+      (fake.experimentalPanel?.widthPx, fake.experimentalPanel?.heightPx),
+      (640, 160),
+    );
+  });
+
+  testWidgets('side panel and toolbar stay open together and close alone', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Diagnostics');
+
+    // Auto-open shows the side panel; the toolbar joins it.
+    await fake.requestFullSpace();
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'diagnosticsList', 'openToolbar');
+    await tester.tap(find.byKey(const Key('openToolbar')));
+    await tester.pumpAndSettle();
+    expect(fake.experimentalPanels.keys, ['side', 'toolbar']);
+    await _scrollTo(tester, 'diagnosticsList', 'panelStatus');
+    expect(
+      find.text(
+        'Open: side, surface, right, first frame in 1 ms\n'
+        'Open: toolbar, surface, below, first frame in 1 ms',
+      ),
+      findsOneWidget,
+    );
+
+    await _scrollTo(tester, 'diagnosticsList', 'closeToolbar');
+    await tester.tap(find.byKey(const Key('closeToolbar')));
+    await tester.pumpAndSettle();
+    expect(fake.experimentalPanels.keys, ['side']);
+    await tester.tap(find.byKey(const Key('closePanel')));
+    await tester.pumpAndSettle();
+    expect(fake.experimentalPanels, isEmpty);
+  });
+
+  testWidgets('toolbar shows the last button tapped', (tester) async {
+    await tester.pumpWidget(const ToolbarApp());
+    await tester.tap(find.byKey(const Key('toolbarPlay')));
+    await tester.pump();
+    expect(find.text('Play'), findsOneWidget);
   });
 
   testWidgets('entering Full Space opens the second panel unless turned off', (
@@ -198,7 +286,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(fake.experimentalPanel?.renderMode, XrPanelRenderMode.surface);
     await _scrollTo(tester, 'diagnosticsList', 'panelStatus');
-    expect(find.text('Open: surface, first frame in 1 ms'), findsOneWidget);
+    expect(
+      find.text('Open: side, surface, right, first frame in 1 ms'),
+      findsOneWidget,
+    );
 
     // Home Space closes it; with the switch off, Full Space leaves it closed.
     await fake.requestHomeSpace();
@@ -211,7 +302,7 @@ void main() {
     await fake.requestFullSpace();
     await tester.pumpAndSettle();
     expect(fake.requests, isNot(contains('openPanel')));
-    expect(find.text('No second panel open'), findsOneWidget);
+    expect(find.text('No extra panels open'), findsOneWidget);
   });
 
   testWidgets('second panel UI keeps its own count', (tester) async {
@@ -279,6 +370,421 @@ void main() {
     await tester.tap(find.byKey(const Key('clearLog')));
     await tester.pumpAndSettle();
     expect(find.text('No events yet'), findsOneWidget);
+  });
+
+  testWidgets('tracking tab grants, reads the head and places anchors', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+
+    // Without the permission the read fails with a visible error.
+    await tester.tap(find.byKey(const Key('readHead')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'trackingError');
+    expect(find.byKey(const Key('trackingError')), findsOneWidget);
+    await tester.drag(
+      find.byKey(const Key('trackingList')),
+      const Offset(0, 2000),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('allow_headTracking')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('allow_sceneUnderstanding')));
+    await tester.pumpAndSettle();
+    expect(fake.grantedPermissions, {
+      XrPermission.headTracking,
+      XrPermission.sceneUnderstanding,
+    });
+
+    await tester.tap(find.byKey(const Key('readHead')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('tracking\nposition (0.000, 1.600, 0.000)\nheading 0.0°'),
+      findsOneWidget,
+    );
+
+    // Facing left (+90°), the anchor lands 1 m to the left, at head height.
+    fake.head = XrTrackedPose(
+      XrPose(
+        const XrVector3(0, 1.6, 0),
+        XrQuaternion.axisAngle(const XrVector3(0, 1, 0), math.pi / 2),
+      ),
+      XrTrackingState.tracking,
+    );
+    await _scrollTo(tester, 'trackingList', 'anchorAhead');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+    expect(fake.anchorLabels.values, ['Anchor 1']);
+    final placed = fake.anchors.values.single.pose.position;
+    expect(placed.x, closeTo(-1, 1e-9));
+    expect(placed.y, closeTo(1.6, 1e-9));
+    expect(placed.z, closeTo(0, 1e-9));
+    await _scrollTo(tester, 'trackingList', 'anchor_0');
+    expect(
+      find.textContaining('drift 0.0 cm, 1.00 m from head'),
+      findsOneWidget,
+    );
+
+    // The device refines the anchor 5 cm; Refresh shows the drift.
+    final id = fake.anchors.keys.single;
+    fake.anchors[id] = XrAnchor(
+      id: id,
+      pose: const XrPose(XrVector3(-1, 1.6, 0.05)),
+      trackingState: XrTrackingState.tracking,
+    );
+    await _scrollTo(tester, 'trackingList', 'refreshAnchors');
+    await tester.tap(find.byKey(const Key('refreshAnchors')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('drift 5.0 cm'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('detachAnchors')));
+    await tester.pumpAndSettle();
+    expect(fake.anchors, isEmpty);
+    expect(find.text('No anchors'), findsOneWidget);
+  });
+
+  testWidgets('hands show tracking and count pinches while following', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'readHands');
+    await tester.tap(find.byKey(const Key('readHands')));
+    await tester.pumpAndSettle();
+    expect(find.text('Left: stopped'), findsOneWidget);
+
+    XrHand right(double gap) => XrHand(
+      side: XrHandSide.right,
+      trackingState: XrTrackingState.tracking,
+      joints: {
+        for (final j in XrHandJoint.values) j: const XrPose(),
+        XrHandJoint.thumbTip: const XrPose(XrVector3(0, 0, 0)),
+        XrHandJoint.indexTip: XrPose(XrVector3(gap, 0, 0)),
+      },
+    );
+    // The Hands section has its own Follow switch, shared with Head pose.
+    await _scrollTo(tester, 'trackingList', 'followHands');
+    await tester.tap(find.byKey(const Key('followHands')));
+    fake.hands[XrHandSide.right] = right(0.06);
+    await tester.pump(const Duration(milliseconds: 300));
+    fake.hands[XrHandSide.right] = right(0.01);
+    await tester.pump(const Duration(milliseconds: 300));
+    // Holding the pinch doesn't count again; releasing and pinching does.
+    await tester.pump(const Duration(milliseconds: 300));
+    fake.hands[XrHandSide.right] = right(0.06);
+    await tester.pump(const Duration(milliseconds: 300));
+    fake.hands[XrHandSide.right] = right(0.01);
+    await tester.pump(const Duration(milliseconds: 300));
+    await _scrollTo(tester, 'trackingList', 'pinchCount');
+    expect(find.text('Pinches: 2'), findsOneWidget);
+    expect(find.textContaining('pinch 1.0 cm (pinching)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('followHands')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('no anchor is placed from a stale head pose', (tester) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values)
+      ..head = const XrTrackedPose(XrPose.identity, XrTrackingState.stopped);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'anchorAhead');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+    expect(fake.anchors, isEmpty);
+    await _scrollTo(tester, 'trackingList', 'trackingError');
+    expect(find.textContaining('Head is stopped'), findsOneWidget);
+  });
+
+  testWidgets('follow polls until an error stops it', (tester) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+
+    await _scrollTo(tester, 'trackingList', 'followHead');
+    await tester.tap(find.byKey(const Key('followHead')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('position (0.000, 1.600, 0.000)'),
+      findsOneWidget,
+    );
+
+    fake.head = const XrTrackedPose(
+      XrPose(XrVector3(0.5, 1.6, 0)),
+      XrTrackingState.paused,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('paused'), findsOneWidget);
+
+    fake.grantedPermissions.clear();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'trackingError');
+    expect(
+      find.textContaining('Follow stopped: permissionDenied'),
+      findsOneWidget,
+    );
+    final follow = tester.widget<SwitchListTile>(
+      find.byKey(const Key('followHands')),
+    );
+    expect(follow.value, isFalse);
+  });
+
+  testWidgets('chimes play at the panel and loop at an anchor', (tester) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+
+    await _scrollTo(tester, 'trackingList', 'soundStatus');
+    expect(find.text('No sound played yet'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chimePanel')));
+    await tester.pumpAndSettle();
+    expect(find.text('Last: spatial at main panel'), findsOneWidget);
+    expect(fake.sounds.values.single.source, 'assets/chime.wav');
+
+    // Anchor buttons wait for an anchor.
+    expect(
+      tester.widget<FilledButton>(find.byKey(const Key('chimeAnchor'))).enabled,
+      isFalse,
+    );
+    await _scrollTo(tester, 'trackingList', 'anchorAhead');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'soundStatus');
+    await tester.tap(find.byKey(const Key('loopAnchor')));
+    await tester.pumpAndSettle();
+    expect(find.text('Last: spatial at Anchor 1, 1 looping'), findsOneWidget);
+    expect(fake.playing.values.last.anchorId, fake.anchors.keys.single);
+
+    await tester.tap(find.byKey(const Key('stopSounds')));
+    await tester.pumpAndSettle();
+    expect(fake.playing.values.where((s) => s.anchorId != null), isEmpty);
+    expect(find.text('Last: spatial at Anchor 1'), findsOneWidget);
+    // Loaded once, reused.
+    expect(fake.requests.where((r) => r == 'loadSound'), hasLength(1));
+  });
+
+  testWidgets('looking up places the anchor along the gaze, upright', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    // Facing forward (-z) and tilted 30° up (positive rotation about +x).
+    fake.head = XrTrackedPose(
+      XrPose(
+        const XrVector3(0, 1.6, 0),
+        XrQuaternion.axisAngle(const XrVector3(1, 0, 0), math.pi / 6),
+      ),
+      XrTrackingState.tracking,
+    );
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+
+    final pose = fake.anchors.values.single.pose;
+    expect(pose.position.x, closeTo(0, 1e-9));
+    expect(pose.position.y, closeTo(1.6 + 0.5, 1e-9)); // sin 30° up
+    expect(pose.position.z, closeTo(-math.sqrt(3) / 2, 1e-9));
+    // No pitch in the marker's orientation: its forward stays level.
+    expect(pose.forward.y, closeTo(0, 1e-9));
+  });
+
+  testWidgets('a session change reloads the chime once', (tester) async {
+    final fake = FakeXrKitPlatform.headset();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'soundStatus');
+    await tester.tap(find.byKey(const Key('chimePanel')));
+    await tester.pumpAndSettle();
+
+    fake.sounds.clear(); // as if the session ended
+    await tester.tap(find.byKey(const Key('chimePanel')));
+    await tester.pumpAndSettle();
+    expect(fake.requests.where((r) => r == 'loadSound'), hasLength(2));
+    expect(find.byKey(const Key('trackingError')), findsNothing);
+  });
+
+  testWidgets('cubes are placed ahead and at an anchor, turned and removed', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+
+    // Home Space: placing fails with a visible error.
+    await _scrollTo(tester, 'trackingList', 'modelStatus');
+    await tester.tap(find.byKey(const Key('cubeAhead')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('trackingError')), findsOneWidget);
+    expect(fake.placedModels, isEmpty);
+
+    await fake.requestFullSpace();
+    await tester.tap(find.byKey(const Key('cubeAhead')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 placed: world'), findsOneWidget);
+    final ahead = fake.modelPoses.values.single.$1;
+    expect(ahead.position.z, closeTo(-1, 1e-9)); // 1 m along the gaze
+
+    await _scrollTo(tester, 'trackingList', 'anchorAhead');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'modelStatus');
+    await tester.tap(find.byKey(const Key('cubeAnchor')));
+    await tester.pumpAndSettle();
+    expect(find.text('2 placed: world, Anchor 1'), findsOneWidget);
+    expect(fake.placedModels.values.last.anchorId, fake.anchors.keys.single);
+    // Loaded once, reused.
+    expect(fake.requests.where((r) => r == 'loadModel'), hasLength(1));
+
+    await tester.tap(find.byKey(const Key('turnModels')));
+    await tester.pumpAndSettle();
+    expect(fake.requests.where((r) => r == 'moveModel'), hasLength(2));
+    final turned = fake.modelPoses.values.first.$1;
+    expect(turned.position, ahead.position);
+    expect(turned.orientation, isNot(ahead.orientation));
+
+    await tester.tap(find.byKey(const Key('removeModels')));
+    await tester.pumpAndSettle();
+    expect(fake.placedModels, isEmpty);
+    expect(find.text('No cubes placed'), findsOneWidget);
+  });
+
+  testWidgets('detaching anchors drops their cubes from the list', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await fake.requestFullSpace();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await tester.tap(find.byKey(const Key('anchorAhead')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'modelStatus');
+    await tester.tap(find.byKey(const Key('cubeAnchor')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 placed: Anchor 1'), findsOneWidget);
+
+    await _scrollTo(tester, 'trackingList', 'detachAnchors');
+    await tester.tap(find.byKey(const Key('detachAnchors')));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, 'trackingList', 'modelStatus');
+    expect(find.text('No cubes placed'), findsOneWidget);
+    expect(fake.placedModels, isEmpty);
+  });
+
+  testWidgets('the depth-test switch sets the app\'s choice', (tester) async {
+    final fake = FakeXrKitPlatform.headset();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'panelDepthTest');
+    expect(find.textContaining('xr_kit default'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('panelDepthTest')));
+    await tester.pumpAndSettle();
+    expect(fake.panelDepthTest, isTrue);
+    expect(find.textContaining('Set by the app'), findsOneWidget);
+  });
+
+  testWidgets('surfaces are listed and a cube stands on the table', (
+    tester,
+  ) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.addAll(XrPermission.values);
+    await fake.requestFullSpace();
+    fake.detectedPlanes.addAll(const [
+      XrPlane(
+        id: 'floor',
+        type: XrPlaneType.horizontalUp,
+        label: XrPlaneLabel.floor,
+        centerPose: XrPose(XrVector3(0, 0, -1)),
+        width: 4,
+        depth: 3,
+        trackingState: XrTrackingState.tracking,
+      ),
+      XrPlane(
+        id: 'table',
+        type: XrPlaneType.horizontalUp,
+        label: XrPlaneLabel.table,
+        centerPose: XrPose(XrVector3(0, 0.7, -1)),
+        width: 1,
+        depth: 0.6,
+        trackingState: XrTrackingState.tracking,
+      ),
+    ]);
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'surfaceStatus');
+    expect(find.text('No surfaces found yet'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('cubeOnSurface')))
+          .enabled,
+      isFalse,
+    );
+
+    await tester.tap(find.byKey(const Key('findSurfaces')));
+    await tester.pumpAndSettle();
+    expect(find.text('2 found'), findsOneWidget);
+    // Largest first.
+    expect(find.text('floor (horizontalUp)'), findsOneWidget);
+    // A table wins over the larger floor.
+    expect(find.text('Cube on the table'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('cubeOnSurface')));
+    await tester.pumpAndSettle();
+    final anchor = fake.anchors.values.single;
+    expect(anchor.pose.position, const XrVector3(0, 0.7, -1));
+    final cube = fake.placedModels.values.single;
+    expect(cube.anchorId, anchor.id);
+    expect(fake.modelPoses[cube.id]!.$1.position, const XrVector3(0, 0.1, 0));
+    await _scrollTo(tester, 'trackingList', 'modelStatus');
+    expect(find.text('1 placed: On table 1'), findsOneWidget);
+  });
+
+  testWidgets('the room environment and passthrough controls', (tester) async {
+    final fake = FakeXrKitPlatform.headset()
+      ..modelSources.add('assets/room.glb');
+    await fake.requestFullSpace();
+    await tester.pumpWidget(XrKitExampleApp(platform: fake));
+    await tester.pumpAndSettle();
+    await _openTab(tester, 'Tracking');
+    await _scrollTo(tester, 'trackingList', 'passthroughStatus');
+
+    await tester.tap(find.byKey(const Key('roomEnvironment')));
+    await tester.pumpAndSettle();
+    expect(fake.environment?.source, 'assets/room.glb');
+    await tester.tap(find.byKey(const Key('roomEnvironment')));
+    await tester.pumpAndSettle();
+    expect(fake.environment, isNull);
+
+    expect(find.text('Passthrough not read yet'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('passthrough-50%')));
+    await tester.pumpAndSettle();
+    expect(fake.requests, contains('passthrough:0.5'));
+    expect(find.text('Passthrough now 50%'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('passthrough-Default')));
+    await tester.pumpAndSettle();
+    expect(find.text('Passthrough now 100%'), findsOneWidget);
   });
 }
 

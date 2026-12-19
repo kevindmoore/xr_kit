@@ -11,6 +11,58 @@ const String secondPanelEntrypoint = 'secondPanelMain';
 @pragma('vm:entry-point')
 void secondPanelMain() => runApp(const SecondPanelApp());
 
+/// Name of the toolbar entrypoint below.
+const String toolbarEntrypoint = 'toolbarMain';
+
+/// Entrypoint for an orbiter-style toolbar: a short, wide panel opened
+/// below the main panel.
+@pragma('vm:entry-point')
+void toolbarMain() => runApp(const ToolbarApp());
+
+/// A small toolbar in its own panel. Shows which button was tapped last, so
+/// taps can be checked in the glasses.
+class ToolbarApp extends StatefulWidget {
+  const ToolbarApp({super.key});
+
+  @override
+  State<ToolbarApp> createState() => _ToolbarAppState();
+}
+
+class _ToolbarAppState extends State<ToolbarApp> {
+  String _last = 'Tap a button';
+
+  Widget _button(String label, IconData icon) => IconButton.filledTonal(
+    key: Key('toolbar$label'),
+    tooltip: label,
+    onPressed: () => setState(() => _last = label),
+    icon: Icon(icon),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: Colors.indigo),
+      home: Scaffold(
+        body: Center(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _button('Back', Icons.arrow_back),
+              const SizedBox(width: 12),
+              _button('Play', Icons.play_arrow),
+              const SizedBox(width: 12),
+              _button('Forward', Icons.arrow_forward),
+              const SizedBox(width: 24),
+              Text(_last, key: const Key('toolbarLast')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// UI for the experimental second panel (plan row 06).
 ///
 /// Runs in its own Flutter engine, so its counter and text are independent

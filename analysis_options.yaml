@@ -12,6 +12,7 @@ analyzer:
     # Separate apps with their own pubspec, analyzed in their own CI steps.
     - example/**
     - jarvis_mock/**
+    - camera_probe/**
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options

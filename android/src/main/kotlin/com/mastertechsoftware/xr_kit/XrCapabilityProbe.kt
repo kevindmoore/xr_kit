@@ -120,4 +120,5 @@ internal object XrErrorCodes {
     const val PERMISSION_DENIED = "permissionDenied"
     const val ACTIVITY_DETACHED = "activityDetached"
     const val SESSION_LOST = "sessionLost"
+    const val NOT_FOUND = "notFound"
 }

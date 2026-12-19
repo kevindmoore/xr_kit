@@ -4,6 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'src/messages.g.dart';
+import 'src/hand.dart';
+import 'src/model.dart';
+import 'src/plane.dart';
+import 'src/pose.dart';
+import 'src/sound.dart';
 import 'src/types.dart';
 import 'xr_kit_platform_interface.dart';
 
@@ -47,19 +52,33 @@ class PigeonXrKit extends XrKitPlatform {
 
   @override
   Future<XrExperimentalPanel> openExperimentalPanel({
+    required String id,
     required String entrypoint,
     String? libraryUri,
     required XrPanelRenderMode renderMode,
+    required XrPanelPlacement placement,
+    required int widthPx,
+    required int heightPx,
   }) => _guard(() async {
     final m = await _hostApi.openSecondaryPanel(
+      id,
       entrypoint,
       libraryUri,
       switch (renderMode) {
         XrPanelRenderMode.surface => PanelRenderModeMessage.surface,
         XrPanelRenderMode.texture => PanelRenderModeMessage.texture,
       },
+      switch (placement) {
+        XrPanelPlacement.right => PanelPlacementMessage.right,
+        XrPanelPlacement.left => PanelPlacementMessage.left,
+        XrPanelPlacement.above => PanelPlacementMessage.above,
+        XrPanelPlacement.below => PanelPlacementMessage.below,
+      },
+      widthPx,
+      heightPx,
     );
     return XrExperimentalPanel(
+      id: m.id,
       startup: Duration(milliseconds: m.startupMs),
       widthPx: m.widthPx,
       heightPx: m.heightPx,
@@ -67,11 +86,237 @@ class PigeonXrKit extends XrKitPlatform {
         PanelRenderModeMessage.surface => XrPanelRenderMode.surface,
         PanelRenderModeMessage.texture => XrPanelRenderMode.texture,
       },
+      placement: switch (m.placement) {
+        PanelPlacementMessage.right => XrPanelPlacement.right,
+        PanelPlacementMessage.left => XrPanelPlacement.left,
+        PanelPlacementMessage.above => XrPanelPlacement.above,
+        PanelPlacementMessage.below => XrPanelPlacement.below,
+      },
     );
   });
 
   @override
-  Future<void> closeExperimentalPanel() => _guard(_hostApi.closeSecondaryPanel);
+  Future<void> closeExperimentalPanel({String? id}) =>
+      _guard(() => _hostApi.closeSecondaryPanel(id));
+
+  @override
+  Future<bool> hasPermission(XrPermission permission) =>
+      _guard(() => _hostApi.hasPermission(_permission(permission)));
+
+  @override
+  Future<bool> requestPermission(XrPermission permission) =>
+      _guard(() => _hostApi.requestPermission(_permission(permission)));
+
+  @override
+  Future<XrTrackedPose> headPose() => _guard(() async {
+    final m = await _hostApi.getHeadPose();
+    return XrTrackedPose(poseFromMessage(m.pose), _tracking(m.trackingState));
+  });
+
+  @override
+  Future<XrHand> hand(XrHandSide side) => _guard(() async {
+    final m = await _hostApi.getHand(switch (side) {
+      XrHandSide.left => HandSideMessage.left,
+      XrHandSide.right => HandSideMessage.right,
+    });
+    return handFromMessage(m);
+  });
+
+  /// Unpacks [HandMessage.joints] (7 numbers per joint, [XrHandJoint]
+  /// order). A list of the wrong length is treated as untracked.
+  @visibleForTesting
+  static XrHand handFromMessage(HandMessage m) {
+    final side = switch (m.side) {
+      HandSideMessage.left => XrHandSide.left,
+      HandSideMessage.right => XrHandSide.right,
+    };
+    final v = m.joints;
+    final joints = <XrHandJoint, XrPose>{};
+    if (v.length == XrHandJoint.values.length * 7) {
+      for (final j in XrHandJoint.values) {
+        final o = j.index * 7;
+        joints[j] = XrPose(
+          XrVector3(v[o], v[o + 1], v[o + 2]),
+          XrQuaternion(v[o + 3], v[o + 4], v[o + 5], v[o + 6]),
+        );
+      }
+    }
+    return XrHand(
+      side: side,
+      trackingState: _tracking(m.trackingState),
+      joints: joints,
+    );
+  }
+
+  @override
+  Future<XrAnchor> createAnchor(XrPose pose, {String? label}) => _guard(
+    () async =>
+        _anchor(await _hostApi.createAnchor(poseToMessage(pose), label)),
+  );
+
+  @override
+  Future<XrAnchor?> anchor(String id) => _guard(() async {
+    final m = await _hostApi.getAnchor(id);
+    return m == null ? null : _anchor(m);
+  });
+
+  @override
+  Future<void> detachAnchor({String? id}) =>
+      _guard(() => _hostApi.detachAnchor(id));
+
+  @override
+  Future<XrSound> loadSound({String? asset, String? path}) => _guard(
+    () async => XrSound(await _hostApi.loadSound(asset, path), asset ?? path!),
+  );
+
+  @override
+  Future<XrSoundStream> playSound(
+    XrSound sound, {
+    String? anchorId,
+    required double volume,
+    required bool loop,
+  }) => _guard(() async {
+    final m = await _hostApi.playSound(sound.id, anchorId, volume, loop);
+    return XrSoundStream(
+      id: m.streamId,
+      spatial: m.spatial,
+      anchorId: anchorId,
+    );
+  });
+
+  @override
+  Future<void> stopSound(XrSoundStream stream) =>
+      _guard(() => _hostApi.stopSound(stream.id));
+
+  @override
+  Future<void> unloadSound([XrSound? sound]) =>
+      _guard(() => _hostApi.unloadSound(sound?.id));
+
+  @override
+  Future<List<XrPlane>> planes() => _guard(
+    () async => [
+      for (final m in await _hostApi.getPlanes()) planeFromMessage(m),
+    ],
+  );
+
+  /// Unpacks [PlaneMessage.polygon] (x, z pairs). An odd trailing number
+  /// is ignored.
+  @visibleForTesting
+  static XrPlane planeFromMessage(PlaneMessage m) {
+    final v = m.polygon;
+    return XrPlane(
+      id: m.id,
+      type: switch (m.type) {
+        PlaneTypeMessage.horizontalUp => XrPlaneType.horizontalUp,
+        PlaneTypeMessage.horizontalDown => XrPlaneType.horizontalDown,
+        PlaneTypeMessage.vertical => XrPlaneType.vertical,
+      },
+      label: switch (m.label) {
+        PlaneLabelMessage.unknown => XrPlaneLabel.unknown,
+        PlaneLabelMessage.wall => XrPlaneLabel.wall,
+        PlaneLabelMessage.floor => XrPlaneLabel.floor,
+        PlaneLabelMessage.ceiling => XrPlaneLabel.ceiling,
+        PlaneLabelMessage.table => XrPlaneLabel.table,
+      },
+      centerPose: poseFromMessage(m.centerPose),
+      width: m.width,
+      depth: m.depth,
+      polygon: [
+        for (var i = 0; i + 1 < v.length; i += 2) XrVector3(v[i], 0, v[i + 1]),
+      ],
+      trackingState: _tracking(m.trackingState),
+    );
+  }
+
+  @override
+  Future<XrModel> loadModel({String? asset, String? path}) => _guard(
+    () async => XrModel(await _hostApi.loadModel(asset, path), asset ?? path!),
+  );
+
+  @override
+  Future<XrModelInstance> placeModel(
+    XrModel model,
+    XrPose pose, {
+    String? anchorId,
+    required double scale,
+  }) => _guard(() async {
+    final m = await _hostApi.placeModel(
+      model.id,
+      poseToMessage(pose),
+      anchorId,
+      scale,
+    );
+    return XrModelInstance(
+      id: m.id,
+      model: model,
+      size: XrVector3(m.width, m.height, m.depth),
+      anchorId: anchorId,
+    );
+  });
+
+  @override
+  Future<void> moveModel(
+    XrModelInstance instance,
+    XrPose pose, {
+    required double scale,
+  }) =>
+      _guard(() => _hostApi.moveModel(instance.id, poseToMessage(pose), scale));
+
+  @override
+  Future<void> removeModel([XrModelInstance? instance]) =>
+      _guard(() => _hostApi.removeModel(instance?.id));
+
+  @override
+  Future<void> unloadModel([XrModel? model]) =>
+      _guard(() => _hostApi.unloadModel(model?.id));
+
+  @override
+  Future<void> setEnvironment(XrModel? model) =>
+      _guard(() => _hostApi.setEnvironment(model?.id));
+
+  @override
+  Future<void> setPassthroughOpacity(double? opacity) =>
+      _guard(() => _hostApi.setPassthroughOpacity(opacity));
+
+  @override
+  Future<double> passthroughOpacity() => _guard(_hostApi.getPassthroughOpacity);
+
+  @override
+  Future<void> setPanelDepthTest(bool enabled) =>
+      _guard(() => _hostApi.setPanelDepthTest(enabled));
+
+  static XrPermissionMessage _permission(XrPermission p) => switch (p) {
+    XrPermission.headTracking => XrPermissionMessage.headTracking,
+    XrPermission.sceneUnderstanding => XrPermissionMessage.sceneUnderstanding,
+    XrPermission.handTracking => XrPermissionMessage.handTracking,
+  };
+
+  static XrTrackingState _tracking(TrackingStateMessage m) => switch (m) {
+    TrackingStateMessage.tracking => XrTrackingState.tracking,
+    TrackingStateMessage.paused => XrTrackingState.paused,
+    TrackingStateMessage.stopped => XrTrackingState.stopped,
+  };
+
+  static XrAnchor _anchor(AnchorMessage m) => XrAnchor(
+    id: m.id,
+    pose: poseFromMessage(m.pose),
+    trackingState: _tracking(m.trackingState),
+  );
+
+  @visibleForTesting
+  static XrPose poseFromMessage(PoseMessage m) =>
+      XrPose(XrVector3(m.px, m.py, m.pz), XrQuaternion(m.qx, m.qy, m.qz, m.qw));
+
+  @visibleForTesting
+  static PoseMessage poseToMessage(XrPose p) => PoseMessage(
+    px: p.position.x,
+    py: p.position.y,
+    pz: p.position.z,
+    qx: p.orientation.x,
+    qy: p.orientation.y,
+    qz: p.orientation.z,
+    qw: p.orientation.w,
+  );
 
   Future<T> _guard<T>(Future<T> Function() call) async {
     try {

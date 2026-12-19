@@ -1,6 +1,10 @@
 package com.mastertechsoftware.xr_kit
 
 import android.content.pm.ActivityInfo
+import androidx.xr.arcore.HandJointType
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Vector3
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -90,6 +94,66 @@ internal class XrCapabilityProbeTest {
         assertEquals(XrErrorCodes.UNSUPPORTED, code(headset, true, XrSessionState.Failed("x")))
         assertNull(code(headset, true, home))
         assertNull(code(headset, true, full))
+    }
+
+    @Test
+    fun placesSecondaryPanelAgainstEachEdge() {
+        // Main panel 1.0 x 0.6 m, secondary 0.4 x 0.2 m, 0.05 m gap.
+        fun check(p: PanelPlacementMessage, x: Float, y: Float) {
+            val (ax, ay) = SecondaryPanelHost.edgeOffset(p, 1.0f, 0.6f, 0.4f, 0.2f)
+            assertEquals(x, ax, 1e-5f, "$p x")
+            assertEquals(y, ay, 1e-5f, "$p y")
+        }
+        check(PanelPlacementMessage.RIGHT, 0.75f, 0f)
+        check(PanelPlacementMessage.LEFT, -0.75f, 0f)
+        check(PanelPlacementMessage.ABOVE, 0f, 0.45f)
+        check(PanelPlacementMessage.BELOW, 0f, -0.45f)
+    }
+
+    @Test
+    fun closingPanelsThatAreNotOpenIsANoOp() {
+        val host = SecondaryPanelHost()
+        host.close("missing")
+        host.close()
+        assertEquals(0, host.openCount)
+        assertTrue(!host.isOpen)
+        assertEquals(4, SecondaryPanelHost.MAX_PANELS)
+    }
+
+    @Test
+    fun posesRoundTripThroughMessages() {
+        val m = PoseMessage(1.0, 2.0, -3.0, 0.0, 0.70710677, 0.0, 0.70710677)
+        val back = TrackingHost.toMessage(TrackingHost.fromMessage(m))
+        listOf(
+            m.px to back.px, m.py to back.py, m.pz to back.pz,
+            m.qx to back.qx, m.qy to back.qy, m.qz to back.qz, m.qw to back.qw,
+        ).forEach { (want, got) -> assertEquals(want, got, 1e-5) }
+        assertEquals(TrackingStateMessage.TRACKING, TrackingHost.toMessage(androidx.xr.arcore.TrackingState.TRACKING))
+        assertEquals(TrackingStateMessage.PAUSED, TrackingHost.toMessage(androidx.xr.arcore.TrackingState.PAUSED))
+        assertEquals(TrackingStateMessage.STOPPED, TrackingHost.toMessage(androidx.xr.arcore.TrackingState.STOPPED))
+    }
+
+    @Test
+    fun flattensHandJointsInTypeOrder() {
+        val joints = HandJointType.entries.associateWith { type ->
+            Pose(Vector3(type.ordinal.toFloat(), 0f, 0f), Quaternion(0f, 0f, 0f, 1f))
+        }
+        val flat = TrackingHost.flattenJoints(joints)
+        assertEquals(26 * 7, flat.size)
+        assertEquals(HandJointType.INDEX_TIP.ordinal.toDouble(), flat[HandJointType.INDEX_TIP.ordinal * 7], 1e-6)
+        assertEquals(1.0, flat[6], 1e-6)
+        // A missing joint means the hand isn't tracked.
+        assertTrue(TrackingHost.flattenJoints(joints - HandJointType.WRIST).isEmpty())
+    }
+
+    @Test
+    fun mapsPermissionsToAndroidNames() {
+        assertEquals("android.permission.HEAD_TRACKING", XrKitPlugin.permissionName(XrPermissionMessage.HEAD_TRACKING))
+        assertEquals(
+            "android.permission.SCENE_UNDERSTANDING_COARSE",
+            XrKitPlugin.permissionName(XrPermissionMessage.SCENE_UNDERSTANDING),
+        )
+        assertEquals("android.permission.HAND_TRACKING", XrKitPlugin.permissionName(XrPermissionMessage.HAND_TRACKING))
     }
 
     @Test

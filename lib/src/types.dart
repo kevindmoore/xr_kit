@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// Bridge schema version. Must match `XrKitPlugin.SCHEMA_VERSION` in Kotlin.
-const int kXrKitSchemaVersion = 2;
+const int kXrKitSchemaVersion = 7;
 
 /// Spatial mode of the current Activity.
 enum XrSpaceMode {
@@ -168,6 +168,9 @@ enum XrErrorCode {
   /// The XR session ended or was lost.
   sessionLost,
 
+  /// The sound, anchor, asset or file asked for doesn't exist.
+  notFound,
+
   /// The Dart and native halves of xr_kit disagree on the bridge schema.
   schemaMismatch,
 
@@ -198,25 +201,48 @@ enum XrPanelRenderMode {
   texture,
 }
 
+/// Which edge of the main panel an experimental panel sits against.
+///
+/// The panel is attached to the main panel, so it follows when the main
+/// panel moves. A small panel [below] or [above] works as an orbiter-style
+/// toolbar. The user can still move it with its own handle.
+enum XrPanelPlacement { right, left, above, below }
+
+/// Smallest and largest side, in pixels, for an experimental panel.
+const int kXrPanelMinPx = 64;
+const int kXrPanelMaxPx = 4096;
+
+/// How many experimental panels can be open at once, besides the main one.
+const int kXrMaxExperimentalPanels = 4;
+
+/// The id [XrKit.openExperimentalPanel] uses when the caller gives none.
+const String kXrDefaultPanelId = 'default';
+
 /// Result of [XrKit.openExperimentalPanel].
 ///
 /// Experimental (plan row 06). The API may change or be removed.
 class XrExperimentalPanel {
   const XrExperimentalPanel({
+    this.id = kXrDefaultPanelId,
     required this.startup,
     required this.widthPx,
     required this.heightPx,
     required this.renderMode,
+    this.placement = XrPanelPlacement.right,
   });
+
+  /// The id the panel was opened with.
+  final String id;
 
   /// From the request until the panel's first Flutter frame.
   final Duration startup;
   final int widthPx;
   final int heightPx;
   final XrPanelRenderMode renderMode;
+  final XrPanelPlacement placement;
 
   @override
   String toString() =>
-      'XrExperimentalPanel(${renderMode.name}, ${widthPx}x$heightPx, '
-      'first frame ${startup.inMilliseconds} ms)';
+      'XrExperimentalPanel($id, ${renderMode.name}, ${placement.name}, '
+      '${widthPx}x$heightPx, first frame ${startup.inMilliseconds} ms)';
 }

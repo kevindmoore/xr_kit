@@ -236,6 +236,97 @@ enum class PanelRenderModeMessage(val raw: Int) {
   }
 }
 
+/** Which edge of the main panel the secondary panel sits against. */
+enum class PanelPlacementMessage(val raw: Int) {
+  RIGHT(0),
+  LEFT(1),
+  ABOVE(2),
+  BELOW(3);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): PanelPlacementMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+/** Runtime permissions xr_kit can request. */
+enum class XrPermissionMessage(val raw: Int) {
+  /** `android.permission.HEAD_TRACKING`: head pose. */
+  HEAD_TRACKING(0),
+  /** `android.permission.SCENE_UNDERSTANDING_COARSE`: anchors. */
+  SCENE_UNDERSTANDING(1),
+  /** `android.permission.HAND_TRACKING`: hand joints. */
+  HAND_TRACKING(2);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): XrPermissionMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+enum class HandSideMessage(val raw: Int) {
+  LEFT(0),
+  RIGHT(1);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): HandSideMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+enum class TrackingStateMessage(val raw: Int) {
+  TRACKING(0),
+  PAUSED(1),
+  STOPPED(2);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): TrackingStateMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+enum class PlaneTypeMessage(val raw: Int) {
+  HORIZONTAL_UP(0),
+  HORIZONTAL_DOWN(1),
+  VERTICAL(2);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): PlaneTypeMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
+enum class PlaneLabelMessage(val raw: Int) {
+  UNKNOWN(0),
+  WALL(1),
+  FLOOR(2),
+  CEILING(3),
+  TABLE(4);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): PlaneLabelMessage? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
 /**
  * Immutable snapshot of what the device and current Activity can do.
  *
@@ -327,33 +418,419 @@ data class CapabilitiesMessage (
 }
 
 /**
+ * One hand. [joints] holds 7 numbers per joint (px, py, pz, qx, qy, qz,
+ * qw) in Jetpack XR's `HandJointType` order (palm, wrist, then thumb to
+ * little finger, metacarpal to tip): 26 joints, 182 numbers. Empty when
+ * the hand isn't tracked.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class HandMessage (
+  val side: HandSideMessage,
+  val trackingState: TrackingStateMessage,
+  val joints: List<Double>
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): HandMessage {
+      val side = pigeonVar_list[0] as HandSideMessage
+      val trackingState = pigeonVar_list[1] as TrackingStateMessage
+      val joints = pigeonVar_list[2] as List<Double>
+      return HandMessage(side, trackingState, joints)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      side,
+      trackingState,
+      joints,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as HandMessage
+    return MessagesPigeonUtils.deepEquals(this.side, other.side) && MessagesPigeonUtils.deepEquals(this.trackingState, other.trackingState) && MessagesPigeonUtils.deepEquals(this.joints, other.joints)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.side)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.trackingState)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.joints)
+    return result
+  }
+  override fun toString(): String {
+    return "HandMessage(side=$side, trackingState=$trackingState, joints=$joints)"
+  }
+}
+
+/**
+ * Position in meters and orientation as a unit quaternion, in the
+ * session's perception (world) space: +x right, +y up, -z forward.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PoseMessage (
+  val px: Double,
+  val py: Double,
+  val pz: Double,
+  val qx: Double,
+  val qy: Double,
+  val qz: Double,
+  val qw: Double
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PoseMessage {
+      val px = pigeonVar_list[0] as Double
+      val py = pigeonVar_list[1] as Double
+      val pz = pigeonVar_list[2] as Double
+      val qx = pigeonVar_list[3] as Double
+      val qy = pigeonVar_list[4] as Double
+      val qz = pigeonVar_list[5] as Double
+      val qw = pigeonVar_list[6] as Double
+      return PoseMessage(px, py, pz, qx, qy, qz, qw)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      px,
+      py,
+      pz,
+      qx,
+      qy,
+      qz,
+      qw,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PoseMessage
+    return MessagesPigeonUtils.deepEquals(this.px, other.px) && MessagesPigeonUtils.deepEquals(this.py, other.py) && MessagesPigeonUtils.deepEquals(this.pz, other.pz) && MessagesPigeonUtils.deepEquals(this.qx, other.qx) && MessagesPigeonUtils.deepEquals(this.qy, other.qy) && MessagesPigeonUtils.deepEquals(this.qz, other.qz) && MessagesPigeonUtils.deepEquals(this.qw, other.qw)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.px)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.py)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.pz)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.qx)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.qy)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.qz)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.qw)
+    return result
+  }
+  override fun toString(): String {
+    return "PoseMessage(px=$px, py=$py, pz=$pz, qx=$qx, qy=$qy, qz=$qz, qw=$qw)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class TrackedPoseMessage (
+  val pose: PoseMessage,
+  val trackingState: TrackingStateMessage
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): TrackedPoseMessage {
+      val pose = pigeonVar_list[0] as PoseMessage
+      val trackingState = pigeonVar_list[1] as TrackingStateMessage
+      return TrackedPoseMessage(pose, trackingState)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      pose,
+      trackingState,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as TrackedPoseMessage
+    return MessagesPigeonUtils.deepEquals(this.pose, other.pose) && MessagesPigeonUtils.deepEquals(this.trackingState, other.trackingState)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.pose)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.trackingState)
+    return result
+  }
+  override fun toString(): String {
+    return "TrackedPoseMessage(pose=$pose, trackingState=$trackingState)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class AnchorMessage (
+  val id: String,
+  val pose: PoseMessage,
+  val trackingState: TrackingStateMessage
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): AnchorMessage {
+      val id = pigeonVar_list[0] as String
+      val pose = pigeonVar_list[1] as PoseMessage
+      val trackingState = pigeonVar_list[2] as TrackingStateMessage
+      return AnchorMessage(id, pose, trackingState)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      pose,
+      trackingState,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as AnchorMessage
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.pose, other.pose) && MessagesPigeonUtils.deepEquals(this.trackingState, other.trackingState)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.id)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.pose)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.trackingState)
+    return result
+  }
+  override fun toString(): String {
+    return "AnchorMessage(id=$id, pose=$pose, trackingState=$trackingState)"
+  }
+}
+
+/**
+ * A detected flat surface. [centerPose] is in perception space, with +y
+ * along the surface normal. [width] and [depth] are the extents along the
+ * center pose's x and z. [polygon] is the outline as x, z pairs in the
+ * center pose's frame.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PlaneMessage (
+  val id: String,
+  val type: PlaneTypeMessage,
+  val label: PlaneLabelMessage,
+  val centerPose: PoseMessage,
+  val width: Double,
+  val depth: Double,
+  val polygon: List<Double>,
+  val trackingState: TrackingStateMessage
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PlaneMessage {
+      val id = pigeonVar_list[0] as String
+      val type = pigeonVar_list[1] as PlaneTypeMessage
+      val label = pigeonVar_list[2] as PlaneLabelMessage
+      val centerPose = pigeonVar_list[3] as PoseMessage
+      val width = pigeonVar_list[4] as Double
+      val depth = pigeonVar_list[5] as Double
+      val polygon = pigeonVar_list[6] as List<Double>
+      val trackingState = pigeonVar_list[7] as TrackingStateMessage
+      return PlaneMessage(id, type, label, centerPose, width, depth, polygon, trackingState)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      type,
+      label,
+      centerPose,
+      width,
+      depth,
+      polygon,
+      trackingState,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PlaneMessage
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.type, other.type) && MessagesPigeonUtils.deepEquals(this.label, other.label) && MessagesPigeonUtils.deepEquals(this.centerPose, other.centerPose) && MessagesPigeonUtils.deepEquals(this.width, other.width) && MessagesPigeonUtils.deepEquals(this.depth, other.depth) && MessagesPigeonUtils.deepEquals(this.polygon, other.polygon) && MessagesPigeonUtils.deepEquals(this.trackingState, other.trackingState)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.id)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.type)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.label)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.centerPose)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.width)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.depth)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.polygon)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.trackingState)
+    return result
+  }
+  override fun toString(): String {
+    return "PlaneMessage(id=$id, type=$type, label=$label, centerPose=$centerPose, width=$width, depth=$depth, polygon=$polygon, trackingState=$trackingState)"
+  }
+}
+
+/**
+ * A sound that started playing.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class SoundStreamMessage (
+  val streamId: Long,
+  /**
+   * False when the system can't spatialize it and it plays as plain
+   * stereo instead.
+   */
+  val spatial: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): SoundStreamMessage {
+      val streamId = pigeonVar_list[0] as Long
+      val spatial = pigeonVar_list[1] as Boolean
+      return SoundStreamMessage(streamId, spatial)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      streamId,
+      spatial,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as SoundStreamMessage
+    return MessagesPigeonUtils.deepEquals(this.streamId, other.streamId) && MessagesPigeonUtils.deepEquals(this.spatial, other.spatial)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.streamId)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.spatial)
+    return result
+  }
+  override fun toString(): String {
+    return "SoundStreamMessage(streamId=$streamId, spatial=$spatial)"
+  }
+}
+
+/**
+ * A placed copy of a 3D model. Size is the model's bounding box in its
+ * own units (meters for glTF), before the instance's scale.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class ModelInstanceMessage (
+  val id: String,
+  val width: Double,
+  val height: Double,
+  val depth: Double
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): ModelInstanceMessage {
+      val id = pigeonVar_list[0] as String
+      val width = pigeonVar_list[1] as Double
+      val height = pigeonVar_list[2] as Double
+      val depth = pigeonVar_list[3] as Double
+      return ModelInstanceMessage(id, width, height, depth)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      id,
+      width,
+      height,
+      depth,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as ModelInstanceMessage
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.width, other.width) && MessagesPigeonUtils.deepEquals(this.height, other.height) && MessagesPigeonUtils.deepEquals(this.depth, other.depth)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.id)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.width)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.height)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.depth)
+    return result
+  }
+  override fun toString(): String {
+    return "ModelInstanceMessage(id=$id, width=$width, height=$height, depth=$depth)"
+  }
+}
+
+/**
  * Result of opening the experimental secondary panel.
  *
  * Generated class from Pigeon that represents data sent in messages.
  */
 data class SecondaryPanelMessage (
+  /** The caller-chosen id the panel was opened with. */
+  val id: String,
   /** From the request until the panel's first Flutter frame. */
   val startupMs: Long,
   val widthPx: Long,
   val heightPx: Long,
-  val renderMode: PanelRenderModeMessage
+  val renderMode: PanelRenderModeMessage,
+  val placement: PanelPlacementMessage
 )
  {
   companion object {
     fun fromList(pigeonVar_list: List<Any?>): SecondaryPanelMessage {
-      val startupMs = pigeonVar_list[0] as Long
-      val widthPx = pigeonVar_list[1] as Long
-      val heightPx = pigeonVar_list[2] as Long
-      val renderMode = pigeonVar_list[3] as PanelRenderModeMessage
-      return SecondaryPanelMessage(startupMs, widthPx, heightPx, renderMode)
+      val id = pigeonVar_list[0] as String
+      val startupMs = pigeonVar_list[1] as Long
+      val widthPx = pigeonVar_list[2] as Long
+      val heightPx = pigeonVar_list[3] as Long
+      val renderMode = pigeonVar_list[4] as PanelRenderModeMessage
+      val placement = pigeonVar_list[5] as PanelPlacementMessage
+      return SecondaryPanelMessage(id, startupMs, widthPx, heightPx, renderMode, placement)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
+      id,
       startupMs,
       widthPx,
       heightPx,
       renderMode,
+      placement,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -364,19 +841,21 @@ data class SecondaryPanelMessage (
       return true
     }
     val other = other as SecondaryPanelMessage
-    return MessagesPigeonUtils.deepEquals(this.startupMs, other.startupMs) && MessagesPigeonUtils.deepEquals(this.widthPx, other.widthPx) && MessagesPigeonUtils.deepEquals(this.heightPx, other.heightPx) && MessagesPigeonUtils.deepEquals(this.renderMode, other.renderMode)
+    return MessagesPigeonUtils.deepEquals(this.id, other.id) && MessagesPigeonUtils.deepEquals(this.startupMs, other.startupMs) && MessagesPigeonUtils.deepEquals(this.widthPx, other.widthPx) && MessagesPigeonUtils.deepEquals(this.heightPx, other.heightPx) && MessagesPigeonUtils.deepEquals(this.renderMode, other.renderMode) && MessagesPigeonUtils.deepEquals(this.placement, other.placement)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.id)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.startupMs)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.widthPx)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.heightPx)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.renderMode)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.placement)
     return result
   }
   override fun toString(): String {
-    return "SecondaryPanelMessage(startupMs=$startupMs, widthPx=$widthPx, heightPx=$heightPx, renderMode=$renderMode)"
+    return "SecondaryPanelMessage(id=$id, startupMs=$startupMs, widthPx=$widthPx, heightPx=$heightPx, renderMode=$renderMode, placement=$placement)"
   }
 }
 private open class MessagesPigeonCodec : StandardMessageCodec() {
@@ -393,11 +872,76 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         }
       }
       131.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          PanelPlacementMessage.ofRaw(it.toInt())
+        }
+      }
+      132.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          XrPermissionMessage.ofRaw(it.toInt())
+        }
+      }
+      133.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          HandSideMessage.ofRaw(it.toInt())
+        }
+      }
+      134.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          TrackingStateMessage.ofRaw(it.toInt())
+        }
+      }
+      135.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          PlaneTypeMessage.ofRaw(it.toInt())
+        }
+      }
+      136.toByte() -> {
+        (readValue(buffer) as Long?)?.let {
+          PlaneLabelMessage.ofRaw(it.toInt())
+        }
+      }
+      137.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           CapabilitiesMessage.fromList(it)
         }
       }
-      132.toByte() -> {
+      138.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          HandMessage.fromList(it)
+        }
+      }
+      139.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PoseMessage.fromList(it)
+        }
+      }
+      140.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          TrackedPoseMessage.fromList(it)
+        }
+      }
+      141.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          AnchorMessage.fromList(it)
+        }
+      }
+      142.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          PlaneMessage.fromList(it)
+        }
+      }
+      143.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          SoundStreamMessage.fromList(it)
+        }
+      }
+      144.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          ModelInstanceMessage.fromList(it)
+        }
+      }
+      145.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           SecondaryPanelMessage.fromList(it)
         }
@@ -415,12 +959,64 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(130)
         writeValue(stream, value.raw.toLong())
       }
-      is CapabilitiesMessage -> {
+      is PanelPlacementMessage -> {
         stream.write(131)
+        writeValue(stream, value.raw.toLong())
+      }
+      is XrPermissionMessage -> {
+        stream.write(132)
+        writeValue(stream, value.raw.toLong())
+      }
+      is HandSideMessage -> {
+        stream.write(133)
+        writeValue(stream, value.raw.toLong())
+      }
+      is TrackingStateMessage -> {
+        stream.write(134)
+        writeValue(stream, value.raw.toLong())
+      }
+      is PlaneTypeMessage -> {
+        stream.write(135)
+        writeValue(stream, value.raw.toLong())
+      }
+      is PlaneLabelMessage -> {
+        stream.write(136)
+        writeValue(stream, value.raw.toLong())
+      }
+      is CapabilitiesMessage -> {
+        stream.write(137)
+        writeValue(stream, value.toList())
+      }
+      is HandMessage -> {
+        stream.write(138)
+        writeValue(stream, value.toList())
+      }
+      is PoseMessage -> {
+        stream.write(139)
+        writeValue(stream, value.toList())
+      }
+      is TrackedPoseMessage -> {
+        stream.write(140)
+        writeValue(stream, value.toList())
+      }
+      is AnchorMessage -> {
+        stream.write(141)
+        writeValue(stream, value.toList())
+      }
+      is PlaneMessage -> {
+        stream.write(142)
+        writeValue(stream, value.toList())
+      }
+      is SoundStreamMessage -> {
+        stream.write(143)
+        writeValue(stream, value.toList())
+      }
+      is ModelInstanceMessage -> {
+        stream.write(144)
         writeValue(stream, value.toList())
       }
       is SecondaryPanelMessage -> {
-        stream.write(132)
+        stream.write(145)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -437,12 +1033,94 @@ interface XrKitHostApi {
   suspend fun requestHomeSpace()
   /**
    * Experimental (plan row 06): runs [entrypoint] in a second Flutter
-   * engine and shows it in its own panel beside the main panel. Full Space
-   * only. Completes after the panel's first frame.
+   * engine and shows it in its own panel against one edge of the main
+   * panel ([placement]), sized [widthPx] x [heightPx]. Full Space only.
+   * Completes after the panel's first frame. Opening with an [id] that is
+   * already open replaces that panel; different ids open side by side.
    */
-  suspend fun openSecondaryPanel(entrypoint: String, libraryUri: String?, renderMode: PanelRenderModeMessage): SecondaryPanelMessage
-  /** Closes the secondary panel and destroys its engine. No-op when closed. */
-  fun closeSecondaryPanel()
+  suspend fun openSecondaryPanel(id: String, entrypoint: String, libraryUri: String?, renderMode: PanelRenderModeMessage, placement: PanelPlacementMessage, widthPx: Long, heightPx: Long): SecondaryPanelMessage
+  /**
+   * Closes the panel with [id] and destroys its engine, or every panel
+   * when [id] is null. No-op when nothing matches.
+   */
+  fun closeSecondaryPanel(id: String?)
+  /** True when [permission] is already granted. */
+  fun hasPermission(permission: XrPermissionMessage): Boolean
+  /** Shows the system prompt when needed. Completes with the result. */
+  suspend fun requestPermission(permission: XrPermissionMessage): Boolean
+  /** The head (device) pose now. Turns on device tracking the first time. */
+  suspend fun getHeadPose(): TrackedPoseMessage
+  /** The [side] hand now. Turns on hand tracking the first time. */
+  suspend fun getHand(side: HandSideMessage): HandMessage
+  /**
+   * Creates an anchor at [pose] (perception space). With a [label], also
+   * shows a small marker panel with that text at the anchor.
+   */
+  suspend fun createAnchor(pose: PoseMessage, label: String?): AnchorMessage
+  /**
+   * Surfaces detected so far, without those merged into others. The first
+   * call turns on plane detection, so it may return few or none at first.
+   */
+  suspend fun getPlanes(): List<PlaneMessage>
+  /** Latest pose of anchor [id], or null when there is no such anchor. */
+  fun getAnchor(id: String): AnchorMessage?
+  /** Detaches anchor [id], or every anchor when [id] is null. */
+  fun detachAnchor(id: String?)
+  /**
+   * Loads a short sound from a Flutter [asset] key or a file [path]
+   * (exactly one is set). Completes with its id once it can play.
+   */
+  suspend fun loadSound(asset: String?, path: String?): Long
+  /**
+   * Plays sound [soundId] from anchor [anchorId], or from the main panel
+   * when null. [volume] is 0 to 1.
+   */
+  suspend fun playSound(soundId: Long, anchorId: String?, volume: Double, loop: Boolean): SoundStreamMessage
+  /** Stops one playing stream. No-op when it has already ended. */
+  fun stopSound(streamId: Long)
+  /** Unloads sound [soundId], or every sound when null. */
+  fun unloadSound(soundId: Long?)
+  /**
+   * Loads a glTF 2.0 model (.glb or .gltf) from a Flutter [asset] key or a
+   * file [path] (exactly one is set). Completes with its id.
+   */
+  suspend fun loadModel(asset: String?, path: String?): Long
+  /**
+   * Places a copy of model [modelId] at [pose], scaled by [scale]. The
+   * pose is relative to anchor [anchorId] when set (the model then moves
+   * with the anchor), otherwise it's in perception space.
+   */
+  suspend fun placeModel(modelId: Long, pose: PoseMessage, anchorId: String?, scale: Double): ModelInstanceMessage
+  /**
+   * Moves placed model [instanceId] to [pose] (same space it was placed
+   * in) and sets its [scale].
+   */
+  fun moveModel(instanceId: String, pose: PoseMessage, scale: Double)
+  /** Removes placed model [instanceId], or every placed model when null. */
+  fun removeModel(instanceId: String?)
+  /**
+   * Unloads model [modelId] and removes its placed copies, or unloads
+   * every model when null.
+   */
+  fun unloadModel(modelId: Long?)
+  /**
+   * Surrounds the user with loaded model [modelId] as the app's
+   * environment (Full Space), or restores the system default when null.
+   */
+  fun setEnvironment(modelId: Long?)
+  /**
+   * Asks for passthrough at [opacity] (0 = none, 1 = full), or drops the
+   * app's preference when null. The system may not honor it.
+   */
+  fun setPassthroughOpacity(opacity: Double?)
+  /** Passthrough opacity the system is using now (0 to 1). */
+  fun getPassthroughOpacity(): Double
+  /**
+   * Whether panels hide whatever is behind them in depth (the default).
+   * xr_kit turns this off the first time it shows an anchor marker,
+   * because markers flicker with it on, unless the app has set it here.
+   */
+  fun setPanelDepthTest(enabled: Boolean)
 
   companion object {
     /** The codec used by XrKitHostApi. */
@@ -509,12 +1187,16 @@ interface XrKitHostApi {
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
-            val entrypointArg = args[0] as String
-            val libraryUriArg = args[1] as String?
-            val renderModeArg = args[2] as PanelRenderModeMessage
+            val idArg = args[0] as String
+            val entrypointArg = args[1] as String
+            val libraryUriArg = args[2] as String?
+            val renderModeArg = args[3] as PanelRenderModeMessage
+            val placementArg = args[4] as PanelPlacementMessage
+            val widthPxArg = args[5] as Long
+            val heightPxArg = args[6] as Long
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
-                listOf(api.openSecondaryPanel(entrypointArg, libraryUriArg, renderModeArg))
+                listOf(api.openSecondaryPanel(idArg, entrypointArg, libraryUriArg, renderModeArg, placementArg, widthPxArg, heightPxArg))
               } catch (exception: Throwable) {
                 MessagesPigeonUtils.wrapError(exception)
               }
@@ -528,9 +1210,400 @@ interface XrKitHostApi {
       run {
         val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.closeSecondaryPanel$separatedMessageChannelSuffix", codec)
         if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idArg = args[0] as String?
+            val wrapped: List<Any?> = try {
+              api.closeSecondaryPanel(idArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.hasPermission$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val permissionArg = args[0] as XrPermissionMessage
+            val wrapped: List<Any?> = try {
+              listOf(api.hasPermission(permissionArg))
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.requestPermission$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val permissionArg = args[0] as XrPermissionMessage
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.requestPermission(permissionArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.getHeadPose$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.getHeadPose())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.getHand$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val sideArg = args[0] as HandSideMessage
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.getHand(sideArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.createAnchor$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val poseArg = args[0] as PoseMessage
+            val labelArg = args[1] as String?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.createAnchor(poseArg, labelArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.getPlanes$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.getPlanes())
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.getAnchor$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idArg = args[0] as String
+            val wrapped: List<Any?> = try {
+              listOf(api.getAnchor(idArg))
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.detachAnchor$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idArg = args[0] as String?
+            val wrapped: List<Any?> = try {
+              api.detachAnchor(idArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.loadSound$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val assetArg = args[0] as String?
+            val pathArg = args[1] as String?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.loadSound(assetArg, pathArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.playSound$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val soundIdArg = args[0] as Long
+            val anchorIdArg = args[1] as String?
+            val volumeArg = args[2] as Double
+            val loopArg = args[3] as Boolean
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.playSound(soundIdArg, anchorIdArg, volumeArg, loopArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.stopSound$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val streamIdArg = args[0] as Long
+            val wrapped: List<Any?> = try {
+              api.stopSound(streamIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.unloadSound$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val soundIdArg = args[0] as Long?
+            val wrapped: List<Any?> = try {
+              api.unloadSound(soundIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.loadModel$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val assetArg = args[0] as String?
+            val pathArg = args[1] as String?
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.loadModel(assetArg, pathArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.placeModel$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val modelIdArg = args[0] as Long
+            val poseArg = args[1] as PoseMessage
+            val anchorIdArg = args[2] as String?
+            val scaleArg = args[3] as Double
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.placeModel(modelIdArg, poseArg, anchorIdArg, scaleArg))
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.moveModel$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val instanceIdArg = args[0] as String
+            val poseArg = args[1] as PoseMessage
+            val scaleArg = args[2] as Double
+            val wrapped: List<Any?> = try {
+              api.moveModel(instanceIdArg, poseArg, scaleArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.removeModel$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val instanceIdArg = args[0] as String?
+            val wrapped: List<Any?> = try {
+              api.removeModel(instanceIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.unloadModel$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val modelIdArg = args[0] as Long?
+            val wrapped: List<Any?> = try {
+              api.unloadModel(modelIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.setEnvironment$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val modelIdArg = args[0] as Long?
+            val wrapped: List<Any?> = try {
+              api.setEnvironment(modelIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.setPassthroughOpacity$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val opacityArg = args[0] as Double?
+            val wrapped: List<Any?> = try {
+              api.setPassthroughOpacity(opacityArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.getPassthroughOpacity$separatedMessageChannelSuffix", codec)
+        if (api != null) {
           channel.setMessageHandler { _, reply ->
             val wrapped: List<Any?> = try {
-              api.closeSecondaryPanel()
+              listOf(api.getPassthroughOpacity())
+            } catch (exception: Throwable) {
+              MessagesPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.xr_kit.XrKitHostApi.setPanelDepthTest$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val enabledArg = args[0] as Boolean
+            val wrapped: List<Any?> = try {
+              api.setPanelDepthTest(enabledArg)
               listOf(null)
             } catch (exception: Throwable) {
               MessagesPigeonUtils.wrapError(exception)

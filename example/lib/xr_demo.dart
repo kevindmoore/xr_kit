@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:xr_kit/xr_kit.dart';
 
-import 'second_panel.dart' show secondPanelEntrypoint, secondPanelLibrary;
+import 'second_panel.dart'
+    show secondPanelEntrypoint, secondPanelLibrary, toolbarEntrypoint;
 
 /// One entry in the example's event log.
 @immutable
@@ -99,9 +100,21 @@ class XrDemo extends ChangeNotifier {
   Future<bool> requestHomeSpace() =>
       _request('Home Space', xr.requestHomeSpace);
 
-  /// The open experimental second panel, or null.
-  XrExperimentalPanel? get panel => _panel;
-  XrExperimentalPanel? _panel;
+  /// Panel id of the side panel from [openPanel].
+  static const String sidePanelId = 'side';
+
+  /// Panel id of the toolbar from [openToolbar].
+  static const String toolbarPanelId = 'toolbar';
+
+  /// Open experimental panels by id, in the order they were opened.
+  Map<String, XrExperimentalPanel> get panels => Map.unmodifiable(_panels);
+  final Map<String, XrExperimentalPanel> _panels = {};
+
+  /// The open side panel, or null.
+  XrExperimentalPanel? get panel => _panels[sidePanelId];
+
+  /// The open toolbar, or null.
+  XrExperimentalPanel? get toolbar => _panels[toolbarPanelId];
 
   /// When true, entering Full Space opens the second panel, so the switch
   /// has a visible payoff (a single panel looks the same in both spaces).
@@ -115,17 +128,53 @@ class XrDemo extends ChangeNotifier {
 
   bool _roundTripsRunning = false;
 
-  /// Experimental (plan row 06): opens [secondPanelEntrypoint] in its own panel and logs its startup time.
-  Future<bool> openPanel(XrPanelRenderMode mode) async {
+  /// Edge of the main panel the second panel opens against.
+  XrPanelPlacement get placement => _placement;
+  XrPanelPlacement _placement = XrPanelPlacement.right;
+  set placement(XrPanelPlacement value) {
+    _placement = value;
+    notifyListeners();
+  }
+
+  /// Experimental (plan row 06): opens [secondPanelEntrypoint] in its own
+  /// panel at [placement] and logs its startup time. Replaces an open side
+  /// panel; the toolbar stays.
+  Future<bool> openPanel(XrPanelRenderMode mode) => _openPanel(
+    sidePanelId,
+    () => xr.openExperimentalPanel(
+      id: sidePanelId,
+      entrypoint: secondPanelEntrypoint,
+      libraryUri: secondPanelLibrary,
+      renderMode: mode,
+      placement: _placement,
+    ),
+  );
+
+  /// Opens the orbiter-style toolbar: a short, wide panel below the main
+  /// panel. It has its own id, so it opens alongside the side panel.
+  Future<bool> openToolbar() => _openPanel(
+    toolbarPanelId,
+    () => xr.openExperimentalPanel(
+      id: toolbarPanelId,
+      entrypoint: toolbarEntrypoint,
+      libraryUri: secondPanelLibrary,
+      placement: XrPanelPlacement.below,
+      widthPx: 640,
+      heightPx: 160,
+    ),
+  );
+
+  Future<bool> _openPanel(
+    String id,
+    Future<XrExperimentalPanel> Function() open,
+  ) async {
     _setBusy(true);
     _lastError = null;
+    // Opening an open id replaces it, so drop it first in case this fails.
+    _panels.remove(id);
     try {
-      _panel = await xr.openExperimentalPanel(
-        entrypoint: secondPanelEntrypoint,
-        libraryUri: secondPanelLibrary,
-        renderMode: mode,
-      );
-      _log(XrEventKind.request, 'Second panel open: $_panel');
+      final panel = _panels[id] = await open();
+      _log(XrEventKind.request, 'Panel open: $panel');
       return true;
     } on XrException catch (e) {
       _fail('Second panel', e);
@@ -135,9 +184,18 @@ class XrDemo extends ChangeNotifier {
     }
   }
 
-  Future<bool> closePanel() async {
-    final ok = await _request('Close second panel', xr.closeExperimentalPanel);
-    if (ok) _panel = null;
+  /// Closes the side panel, leaving the toolbar open.
+  Future<bool> closePanel() => _closePanel(sidePanelId);
+
+  /// Closes the toolbar, leaving the side panel open.
+  Future<bool> closeToolbar() => _closePanel(toolbarPanelId);
+
+  Future<bool> _closePanel(String id) async {
+    final ok = await _request(
+      'Close $id panel',
+      () => xr.closeExperimentalPanel(id: id),
+    );
+    if (ok) _panels.remove(id);
     notifyListeners();
     return ok;
   }
@@ -264,7 +322,7 @@ class XrDemo extends ChangeNotifier {
       _transitions++;
     }
     // The host closes the second panel outside Full Space.
-    if (caps.spaceMode != XrSpaceMode.full) _panel = null;
+    if (caps.spaceMode != XrSpaceMode.full) _panels.clear();
     _caps = caps;
     final diff = previous == null ? null : describeChanges(previous, caps);
     if (previous == null) {
@@ -307,6 +365,9 @@ class XrDemo extends ChangeNotifier {
     if (log) _log(error ? XrEventKind.error : XrEventKind.test, status);
     notifyListeners();
   }
+
+  /// Adds an entry to the event log, for other parts of the example.
+  void log(XrEventKind kind, String message) => _log(kind, message);
 
   void _log(XrEventKind kind, String message) {
     _events.add(XrEvent(DateTime.now(), kind, message));

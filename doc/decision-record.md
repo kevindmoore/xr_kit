@@ -143,7 +143,180 @@ Still open:
     opens the second panel on entering Full Space (Diagnostics switch,
     on by default, skipped during the round-trip check). Confirmed on the
     Aura 2026-12-18: the panel appears on entry, closes on Home Space,
-    and stays closed with the switch off. Orbiters remain a later option.
+    and stays closed with the switch off.
+11. Orbiters (plan section 5, "Next"). SceneCore 1.0 has no orbiter type;
+    `Orbiter` exists only in Compose for XR. xr_kit instead places the
+    extra panel against an edge of the main panel (`placement`) at a
+    chosen size, computed from both panels' real sizes in meters. Verified
+    on the Aura 2026-12-19: integration test opens right, left, above and
+    below back to back (each open replaces the last; first frame about
+    1.4 s, 1.17 s for the 640x160 toolbar). Hands-on: the toolbar appears
+    under the main panel, its buttons respond, it follows when the main
+    panel moves, and left/above place correctly.
+12. Camera for Jarvis (plan section 5, early investigation), using the
+    separate `camera_probe/` app on Flutter's `camera` package (CameraX).
+    Aura, 2026-12-19:
+    - The system has 7 cameras; a third-party app sees 2: `0` back and
+      `1` front, both sensor orientation 0°.
+    - Camera 0 is the world-facing camera and works with the `CAMERA`
+      permission: 1280x720 stills, upright, no EXIF rotation; a live
+      640x480 YUV stream at about 30 fps.
+    - The first capture straight after the permission grant was solid
+      black (mean luma 0.00). Later captures were real. Callers should
+      reject a black frame and retry.
+    - Camera 1 is Android XR's avatar camera, not a lens: it asks to show
+      the user's avatar and returns a placeholder icon when declined.
+    - Denial is reported as `CameraAccessDenied`. After revoking the
+      permission with `pm revoke` the app restarted and the next capture
+      succeeded after the user allowed it again.
+    - The `camera` package's `CameraPreview` widget shows the live preview
+      rotated 90° on the Aura (it assumes a portrait phone); stills and the
+      frame stream are unaffected.
+    Outcome: visual assistance for Jarvis is feasible with stills from
+    camera 0. Camera stays out of xr_kit for now (Jarvis can use the
+    `camera` package directly); revisit if a spatial camera API is needed.
+13. Several extra panels at once (plan section 5, secondary panels). Each
+    panel is keyed by a caller-chosen `id`; reusing an open id replaces
+    that panel, so code written for the single-panel API behaves as
+    before. Capped at 4 (`kXrMaxExperimentalPanels`): each panel is a full
+    Flutter engine, and no platform limit is documented. Closing takes an
+    optional id; no id closes all, as do Home Space and session close.
+    Verified on the Aura 2026-12-19: the integration test opened one panel
+    per edge (first 1.4 s, the next three 108-147 ms, as later engines
+    share the group's compiled code), a fifth was refused with
+    `unsupported`, one was closed and reopened, and Home Space closed all
+    four. Hands-on, the side panel and toolbar stay open together.
+14. Head pose and anchors (plan section 5). Built on ARCore for Jetpack XR
+    1.0.0 (`androidx.xr.arcore:arcore`, already pulled in by SceneCore).
+    The Aura defines the runtime permissions `HEAD_TRACKING` and
+    `SCENE_UNDERSTANDING_COARSE` (`pm list permissions`), so xr_kit asks
+    for them itself (`requestPermission`) rather than depending on a
+    permission plugin; the app declares them in its manifest.
+    - Head pose turns on `DeviceTrackingMode.LAST_KNOWN` on first use and
+      reads `ArDevice.state`. It is polled from Dart, not streamed:
+      simpler, and fast enough for the example's 4 Hz follow mode.
+    - Anchors get a random id on the host and are detached when the
+      session closes. With a `label`, a small native `TextView` panel is
+      parented to SceneCore's `AnchorSpace.create(session, anchor)` as a
+      visible marker. Persistence and Flutter panels on anchors are left
+      for later.
+    - Pose math (`compose`, `inverse`, yaw) lives in Dart, so it's testable
+      without a device.
+    The integration test needs both permissions granted first (`adb shell
+    pm grant`); the example's Tracking tab requests them through the system
+    prompt.
+    Verified on the Aura 2026-12-19:
+    - Both system prompts appear and grant. 155 head reads in about 50 s
+      while turning: heading -103° to +3°, position moving up to about
+      30 cm, all `tracking`.
+    - Right after device tracking is turned on, the first read is
+      `STOPPED` with a zero pose. An anchor placed from it landed a meter
+      from where tracking started, far to the user's left. The first
+      `headPose()` now waits up to 2 s for `TRACKING`, and the example
+      refuses to anchor from a stale pose.
+    - `ArDevice.getInstance` must come after device tracking is
+      configured; calling it first made `headPose()` fail.
+    - An anchor starts `paused`, then `tracking` within 2 s; it drifted
+      1 mm while still. The labelled marker appears 1 m ahead and stays
+      put in the room.
+    - Later, markers flickered hands-on, and the system pointer ring
+      flickered near them. Logging ruled out our side: the rendered
+      position moved 0 mm across 20 s of 50 ms samples and tracking never
+      dropped. Making the marker opaque or closing other panels did not
+      help. Turning off SceneCore's scene-wide panel depth testing
+      (`Scene.panelClippingConfig`, on by default) stopped it, so xr_kit
+      turns it off when the first marker is shown. No public report of
+      this was found.
+      Depth testing matters once 3D models can pass in front of or behind
+      panels, so it should become an app choice when 3D content lands.
+    - The example now places anchors 1 m along the gaze (looking up puts
+      it higher), with the marker kept upright; it used to keep only the
+      heading, so anchors landed at eye height below the panel.
+15. Hand tracking (plan section 5). ARCore `Hand.left(session)` /
+    `Hand.right(session)` after `HandTrackingMode.BOTH`, behind the
+    `HAND_TRACKING` permission. Joints cross the bridge as one flat list of
+    7 numbers per joint in `HandJointType` order (26 joints), so a read is
+    a single message; any missing joint means untracked and sends an empty
+    list. Polled like head pose. Pinch is computed in Dart from the thumb
+    and index tips (default threshold 2.5 cm), so it is testable without a
+    device and the threshold is the app's choice. **Verified on the Aura**
+    (integration test 6/6, plus hands-on): both hands start `paused` and
+    switch to `tracking` within about 0.2 s of coming into view, with all
+    26 joints. Seven pinches across both hands each counted once; the
+    thumb-to-index gap at detection was 12–18 mm, inside the 25 mm
+    threshold. With hands out of view the read is `paused` with no joints.
+16. Spatial sound (plan section 5). Jetpack XR 1.0's simplest spatial
+    audio path is `SpatialSoundPool.play(session, soundPool, id,
+    PointSourceParams(), entity, …)`: an Android `SoundPool` sound placed
+    as a point source at a SceneCore entity. xr_kit plays at the main
+    panel by default or at an anchor's `AnchorSpace` (shared with the
+    anchor's marker), and falls back to plain `SoundPool` stereo when the
+    scene lacks `SPATIAL_AUDIO`, reporting which it did. Only short clips
+    are covered; `SpatialMediaPlayer` (streams) and sound fields are left
+    for later. Assets are opened by file descriptor, with a copy to the
+    cache dir if the APK stores the file compressed. Sounds belong to the
+    session's pool, so ids die with the session (`notFound` after). On
+    the Aura (integration test): the WAV loaded in 72 ms and played as
+    `spatial` at the main panel, which the Aura reports even in Home
+    Space. Hands-on: a chime at the panel plays from the panel, and a loop
+    at an anchor stays at its marker while walking around it. **Verified.**
+17. 3D models (plan section 5). SceneCore `GltfModel.create` (asset bytes
+    with the file name as key, or a file `Path`) and
+    `GltfModelEntity.create(session, model, pose, parent)`. A model placed
+    with `anchorId` is a child of the anchor's `AnchorSpace` and its pose
+    is relative to the anchor; otherwise the perception pose is converted
+    once to activity space (`perceptionSpace.transformPoseTo`) and the
+    entity hangs off `ActivitySpace`, so it doesn't track recentering.
+    Placing checks `SPATIAL_3D_CONTENT`, which needs Full Space; loading
+    doesn't. Up to 32 placed models. Detaching an anchor removes its
+    models first. Animations (`ExperimentalGltfAnimationApi`) and input on
+    models are left out. The sample `example/assets/cube.glb` comes from
+    `tool/make_cube.dart` (20 cm, one colour per face). Panel depth
+    testing moved to the plugin and became the app's choice
+    (`setPanelDepthTest`); without a choice the first marker still turns
+    it off (item 14). On the Aura: the cube loaded (first load 5.3 s,
+    likely the 3D renderer starting), measured 0.2 m per side, showed 1 m
+    ahead and turned with `moveModel`. It looks partly see-through, as
+    any content does on optical see-through glasses (dark colours add
+    little light), so the sample now uses bright colours only.
+    **Verified.**
+18. Scene understanding (plan section 5). Planes only: ARCore
+    `Plane.subscribe` after `setPlaneTracking(HORIZONTAL_AND_VERTICAL)`,
+    polled like head pose. Planes merged into others (`subsumedBy`) are
+    dropped; ids are kept per `Plane` object. The first call waits up to
+    3 s for a surface. Putting things on a surface goes through
+    `createAnchor(plane.centerPose)` rather than `Plane.createAnchor`, so
+    there is one anchor path. Depth, meshes, images and QR codes are left
+    for later. On the Aura: detection turned on at once and the first
+    call returned a wall (2.27 x 1.09 m) and a table (0.70 x 1.48 m,
+    labelled `table`); "Cube on the table" stood the cube on the real
+    table. **Verified.**
+
+    Environments: the Aura reports `APP_ENVIRONMENT` and
+    `PASSTHROUGH_CONTROL` in Full Space (full set: `SPATIAL_UI`,
+    `APP_ENVIRONMENT`, `PASSTHROUGH_CONTROL`, `SPATIAL_3D_CONTENT`,
+    `SPATIAL_AUDIO`, `EMBED_ACTIVITY`; Home Space: `SPATIAL_AUDIO` only).
+    On optical see-through glasses a skybox or passthrough change may do
+    little, so they are left out until that is tried. The model loaded in
+    281 ms this run, so the earlier 5.3 s was a one-off (renderer start).
+19. Environment (plan section 5). Built after the Aura reported
+    `APP_ENVIRONMENT` and `PASSTHROUGH_CONTROL`. `setEnvironment` reuses
+    loaded glTF models as `SpatialEnvironmentPreference(null, geometry)`;
+    skyboxes (`ImageBasedLightingAsset`, a zip of EXR data) are left out.
+    Unloading the model in use restores the default first.
+    `setPassthroughOpacity(null)` sends
+    `NO_PASSTHROUGH_OPACITY_PREFERENCE`. The sample `room.glb` is an
+    inward-facing box from `tool/make_cube.dart`. On the Aura: the system
+    reported the environment `APP_VISIBLE` and honoured each passthrough
+    request (0, 0.5, 1; `SYSTEM` again after clearing), which visibly
+    dims the glasses. **Passthrough verified.** The first room (8 x 5 x
+    8 m, pale, spanning 2 m below the origin) showed only as a pastel
+    floor. A 5 x 3 x 5 m room with its floor at y = 0 and strong walls
+    still showed only a floor, and that floor cut the app's panels in
+    half: the Aura puts the environment origin near head height, not on
+    the real floor. The room's floor is now 1.6 m below the origin.
+    Walls have not shown in either try. **Environment geometry partly
+    working on the Aura (floor only, so far).**
 
 ## 6. Bugs found while building
 

@@ -90,6 +90,121 @@ await xr.dispose(); // safe to call more than once
   listen to `capabilityChanges` for the settled value.
 - **Allowed now:** `canRequestFullSpace`, `canRequestHomeSpace`.
 
+### Head pose and anchors (experimental)
+
+Verified on the XREAL Aura. Declare the permissions your app uses in
+`AndroidManifest.xml`, then request them at runtime:
+
+```xml
+<uses-permission android:name="android.permission.HEAD_TRACKING" />
+<uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
+```
+
+```dart
+if (!await xr.requestPermission(XrPermission.headTracking)) return;
+final head = await xr.headPose(); // poll for updates
+print('${head.trackingState.name} at ${head.pose.position}');
+
+// A point one meter in front of the head, as an anchor.
+if (!await xr.requestPermission(XrPermission.sceneUnderstanding)) return;
+final ahead = head.pose.compose(const XrPose(XrVector3(0, 0, -1)));
+final anchor = await xr.createAnchor(ahead, label: 'Here'); // label shows a marker
+final latest = await xr.anchor(anchor.id); // null once detached
+await xr.detachAnchor(id: anchor.id);
+```
+
+Hands (needs `android.permission.HAND_TRACKING` in the manifest too):
+
+```dart
+if (await xr.requestPermission(XrPermission.handTracking)) {
+  final right = await xr.hand(XrHandSide.right); // poll for updates
+  if (right.isTracked) {
+    print('index tip at ${right.joints[XrHandJoint.indexTip]!.position}');
+    if (right.isPinching()) print('pinch');
+  }
+}
+```
+
+Poses are in perception space: meters, +y up, -z forward, from wherever
+tracking started. `XrPose` has `compose`, `inverse`, `transformPoint` and
+`forward`; `XrQuaternion` has `rotate` and `yawDegrees`. Anchors last until
+detached or the XR session ends.
+
+### Surfaces (experimental)
+
+Floors, walls, tables and ceilings the device has detected. Needs
+`XrPermission.sceneUnderstanding`. The first call turns detection on;
+look around the room and poll for more.
+
+```dart
+final planes = await xr.planes();
+final table = planes.where((p) => p.label == XrPlaneLabel.table).firstOrNull;
+if (table != null) {
+  // centerPose's +y is the surface normal.
+  final anchor = await xr.createAnchor(table.centerPose);
+  await xr.placeModel(cube, const XrPose(XrVector3(0, 0.1, 0)), anchorId: anchor.id);
+}
+```
+
+Each `XrPlane` has a `type` (`horizontalUp`, `horizontalDown`,
+`vertical`), a `label`, `width` and `depth` along its center pose's x and
+z, and its outline `polygon`. Ids stay the same while a surface is
+tracked.
+
+### Spatial sound (experimental)
+
+Short sounds (a few seconds of WAV, OGG or MP3) placed in space. List the
+file under `flutter: assets:` in `pubspec.yaml`, or pass a file `path:`.
+
+```dart
+final chime = await xr.loadSound(asset: 'assets/chime.wav');
+await xr.playSound(chime); // from the main panel
+final loop = await xr.playSound(chime, anchorId: anchor.id, loop: true);
+await xr.stopSound(loop); // detaching the anchor also stops it
+```
+
+When the system has no spatial audio the sound plays as plain stereo and
+`XrSoundStream.spatial` is false. Sounds don't outlive the XR session;
+after a `notFound` error, load them again.
+
+### 3D models (experimental)
+
+glTF 2.0 models (`.glb`, or a self-contained `.gltf`), from an asset or a
+file `path:`. Load once, place as many copies as you like. Placing needs
+Full Space.
+
+```dart
+final cube = await xr.loadModel(asset: 'assets/cube.glb');
+// Relative to an anchor: follows it, and goes when it is detached.
+final pinned = await xr.placeModel(cube, XrPose.identity, anchorId: anchor.id);
+// Or at a perception-space pose, fixed in the room when placed.
+final free = await xr.placeModel(cube, pose, scale: 0.5);
+await xr.moveModel(free, newPose, scale: 0.5);
+await xr.removeModel(free);   // or removeModel() for all
+await xr.unloadModel(cube);   // also removes its copies
+```
+
+`XrModelInstance.size` is the model's bounding box in meters before
+scaling. Animations are not exposed yet (SceneCore marks them
+experimental).
+
+An environment surrounds the user with a loaded model (large, facing
+inward), and passthrough can be turned down or up. Both need Full Space,
+and the system has the final say:
+
+```dart
+final room = await xr.loadModel(asset: 'assets/room.glb');
+await xr.setEnvironment(room);       // null restores the default
+await xr.setPassthroughOpacity(0.5); // null drops the preference
+final now = await xr.passthroughOpacity();
+```
+
+Panel depth testing decides whether panels and 3D content hide each other
+by distance. xr_kit turns it off when the first anchor marker shows,
+because markers flicker with it on (seen on the XREAL Aura). Call
+`xr.setPanelDepthTest(true)` to keep it on, for example when models should
+pass behind panels; after that, markers leave your choice alone.
+
 ### Errors
 
 Requests throw `XrException` with an `XrErrorCode`:
@@ -100,6 +215,7 @@ Requests throw `XrException` with an `XrErrorCode`:
 | `permissionDenied` | The system refused the request |
 | `activityDetached` | No Activity is attached to the Flutter engine |
 | `sessionLost` | The XR session is not running or ended |
+| `notFound` | The sound, model, anchor, asset or file doesn't exist (or is from an earlier session) |
 | `schemaMismatch` | Dart and native halves of xr_kit are out of sync; rebuild the app |
 | `unknown` | Any other native failure; see `message` |
 
@@ -151,12 +267,23 @@ changes and errors). Its README lists the hardware checklist.
 
 ## Limitations
 
-- One extra panel, experimental (`openExperimentalPanel`): Full Space only,
-  runs in its own Flutter engine and isolate (no shared Dart objects), and
-  costs roughly an engine's memory. Verified on the Aura in both render
-  modes. Orbiters are not available yet.
-- Poses, anchors, hand tracking, camera, spatial audio and 3D content are
-  not covered.
+- Extra panels, experimental (`openExperimentalPanel`): up to
+  `kXrMaxExperimentalPanels` (4) at once, each keyed by an `id`. Full Space
+  only; each runs in its own Flutter engine and isolate (no shared Dart
+  objects) and costs roughly an engine's memory. Verified on the Aura in both render
+  modes. It can sit against any edge of the main panel (`placement`) at a
+  chosen size, so a short panel `below` works as an orbiter-style toolbar;
+  Compose for XR's own `Orbiter` is not available.
+- Head pose and anchors are polled, not streamed. Anchors are not
+  persisted across sessions. What can be attached to one is the text
+  marker from `createAnchor(label:)`, sounds (`playSound(anchorId:)`) and
+  3D models (`placeModel(anchorId:)`).
+- Hands are polled like head pose; there are no gesture events beyond
+  `isPinching`. Sound is limited to short clips (`SoundPool`); streamed
+  audio, sound fields and camera are not covered. 3D models can't be
+  animated, tapped or grabbed yet. Environments take a glTF model only;
+  skyboxes and image-based lighting are not covered. See [`doc/feature-matrix.md`](doc/feature-matrix.md) for
+  the status of each feature.
 - The Activity is assumed to be the default `FlutterActivity` with one
   engine.
 

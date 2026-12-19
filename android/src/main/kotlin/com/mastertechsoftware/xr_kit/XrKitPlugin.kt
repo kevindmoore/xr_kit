@@ -1,6 +1,8 @@
 package com.mastertechsoftware.xr_kit
 
 import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.xr.runtime.Session
@@ -13,15 +15,19 @@ import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.scenecore.Component
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.MovableComponent
+import androidx.xr.scenecore.PanelClippingConfig
 import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.ResizeEvent
 import androidx.xr.scenecore.SpatialCapability
+import androidx.xr.scenecore.SpatialEnvironment
 import androidx.xr.scenecore.scene
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.PluginRegistry
 import java.util.function.Consumer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -42,8 +48,15 @@ class XrKitPlugin :
 
     companion object {
         /** Must match kXrKitSchemaVersion in lib/src/types.dart. */
-        const val SCHEMA_VERSION = 2L
+        const val SCHEMA_VERSION = 7L
         private const val TAG = "XrKit"
+        private const val PERMISSION_REQUEST_CODE = 0x58_52 // "XR"
+
+        fun permissionName(p: XrPermissionMessage): String = when (p) {
+            XrPermissionMessage.HEAD_TRACKING -> "android.permission.HEAD_TRACKING"
+            XrPermissionMessage.SCENE_UNDERSTANDING -> "android.permission.SCENE_UNDERSTANDING_COARSE"
+            XrPermissionMessage.HAND_TRACKING -> "android.permission.HAND_TRACKING"
+        }
     }
 
     private var flutterApi: XrKitFlutterApi? = null
@@ -58,9 +71,28 @@ class XrKitPlugin :
     private var lastSent: CapabilitiesMessage? = null
     private var panelControls: List<Component> = emptyList()
     private val secondaryPanel = SecondaryPanelHost()
+    private var tracking: TrackingHost? = null
+    private var audio: AudioHost? = null
+    private var models: ModelHost? = null
+
+    /** The app's panel depth-test choice, or null to let markers decide. */
+    private var panelDepthTest: Boolean? = null
+    private var appContext: Context? = null
+    private var flutterAssets: FlutterPlugin.FlutterAssets? = null
+    private var activityBinding: ActivityPluginBinding? = null
+    private var pendingPermission: CompletableDeferred<Boolean>? = null
+    private val permissionListener = PluginRegistry.RequestPermissionsResultListener { code, _, results ->
+        if (code != PERMISSION_REQUEST_CODE) return@RequestPermissionsResultListener false
+        val pending = pendingPermission
+        pendingPermission = null
+        pending?.complete(results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED })
+        true
+    }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         features = XrCapabilityProbe.readFeatures(binding.applicationContext.packageManager)
+        appContext = binding.applicationContext
+        flutterAssets = binding.flutterAssets
         scope = MainScope()
         flutterApi = XrKitFlutterApi(binding.binaryMessenger)
         XrKitHostApi.setUp(binding.binaryMessenger, this)
@@ -73,21 +105,27 @@ class XrKitPlugin :
         scope = null
         flutterApi = null
         activity = null
+        appContext = null
+        flutterAssets = null
         lastSent = null
     }
 
     // ActivityAware. A config change detaches and reattaches with a new
     // Activity, so the session is rebuilt each time. Every step publishes a
     // snapshot so Dart never keeps a stale value.
-    override fun onAttachedToActivity(binding: ActivityPluginBinding) = attach(binding.activity)
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) = attach(binding)
 
-    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = attach(binding.activity)
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = attach(binding)
 
     override fun onDetachedFromActivityForConfigChanges() = detach()
 
     override fun onDetachedFromActivity() = detach()
 
-    private fun attach(activity: Activity) {
+    private fun attach(binding: ActivityPluginBinding) {
+        val activity = binding.activity
+        activityBinding?.removeRequestPermissionsResultListener(permissionListener)
+        binding.addRequestPermissionsResultListener(permissionListener)
+        activityBinding = binding
         Log.i(TAG, "Attached to ${activity.javaClass.simpleName}@${System.identityHashCode(activity)}")
         closeSession()
         this.activity = activity
@@ -118,6 +156,11 @@ class XrKitPlugin :
 
     private fun detach() {
         Log.i(TAG, "Detached from Activity")
+        activityBinding?.removeRequestPermissionsResultListener(permissionListener)
+        activityBinding = null
+        // A prompt still open when the Activity goes has no answer.
+        pendingPermission?.complete(false)
+        pendingPermission = null
         closeSession()
         activity = null
         publish()
@@ -166,6 +209,7 @@ class XrKitPlugin :
                 val listener = Consumer<Set<SpatialCapability>> { caps ->
                     // Ignore late callbacks from a session we already closed.
                     if (session !== newSession) return@Consumer
+                    Log.i(TAG, "Spatial capabilities: ${caps.joinToString()}")
                     sessionState = XrSessionState.Active(caps.contains(SpatialCapability.SPATIAL_UI))
                     publish()
                 }
@@ -173,7 +217,9 @@ class XrKitPlugin :
                 newSession.scene.addSpatialCapabilitiesChangedListener(listener)
                 session = newSession
                 capabilitiesListener = listener
+                Log.i(TAG, "Spatial capabilities: ${newSession.scene.spatialCapabilities.joinToString()}")
                 addPanelControls(newSession)
+                panelDepthTest?.let { applyPanelDepthTest(newSession, it, "the app's choice") }
                 sessionState = XrSessionState.Active(
                     newSession.scene.spatialCapabilities.contains(SpatialCapability.SPATIAL_UI),
                 )
@@ -222,6 +268,12 @@ class XrKitPlugin :
         sessionJob?.cancel()
         sessionJob = null
         secondaryPanel.close()
+        audio?.close()
+        audio = null
+        models?.close()
+        models = null
+        tracking?.close()
+        tracking = null
         val current = session
         val listener = capabilitiesListener
         if (current != null && listener != null) {
@@ -289,9 +341,13 @@ class XrKitPlugin :
     }
 
     override suspend fun openSecondaryPanel(
+        id: String,
         entrypoint: String,
         libraryUri: String?,
         renderMode: PanelRenderModeMessage,
+        placement: PanelPlacementMessage,
+        widthPx: Long,
+        heightPx: Long,
     ): SecondaryPanelMessage {
         XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
         val current = session
@@ -302,10 +358,190 @@ class XrKitPlugin :
         if (state !is XrSessionState.Active || !state.spatialUiEnabled) {
             throw FlutterError(XrErrorCodes.UNSUPPORTED, "Secondary panels need Full Space.")
         }
-        return secondaryPanel.open(attached, current, entrypoint, libraryUri, renderMode)
+        return secondaryPanel.open(
+            id, attached, current, entrypoint, libraryUri, renderMode, placement,
+            widthPx.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+            heightPx.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+        )
     }
 
-    override fun closeSecondaryPanel() = secondaryPanel.close()
+    override fun closeSecondaryPanel(id: String?) = secondaryPanel.close(id)
+
+    override fun hasPermission(permission: XrPermissionMessage): Boolean {
+        val context = activity ?: return false
+        return context.checkSelfPermission(permissionName(permission)) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override suspend fun requestPermission(permission: XrPermissionMessage): Boolean {
+        val attached = activity
+            ?: throw FlutterError(XrErrorCodes.ACTIVITY_DETACHED, "No Activity is attached.")
+        if (hasPermission(permission)) return true
+        if (pendingPermission != null) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Another permission request is still open.")
+        }
+        val name = permissionName(permission)
+        val declared = try {
+            attached.packageManager
+                .getPackageInfo(attached.packageName, PackageManager.GET_PERMISSIONS)
+                .requestedPermissions?.contains(name) == true
+        } catch (e: Exception) {
+            true
+        }
+        if (!declared) {
+            throw FlutterError(XrErrorCodes.PERMISSION_DENIED, "Add <uses-permission android:name=\"$name\"/> to the app's AndroidManifest.xml.")
+        }
+        val result = CompletableDeferred<Boolean>()
+        pendingPermission = result
+        attached.requestPermissions(arrayOf(name), PERMISSION_REQUEST_CODE)
+        return result.await()
+    }
+
+    override suspend fun getHeadPose(): TrackedPoseMessage = trackingHost().headPose()
+
+    override suspend fun getHand(side: HandSideMessage): HandMessage = trackingHost().hand(side)
+
+    override suspend fun createAnchor(pose: PoseMessage, label: String?): AnchorMessage =
+        trackingHost().createAnchor(activity, pose, label)
+
+    override suspend fun getPlanes(): List<PlaneMessage> = trackingHost().planes()
+
+    override fun getAnchor(id: String): AnchorMessage? = tracking?.anchor(id)
+
+    override fun detachAnchor(id: String?) {
+        audio?.stopAt(id)
+        models?.removeAt(id)
+        tracking?.detach(id)
+    }
+
+    override suspend fun loadSound(asset: String?, path: String?): Long = audioHost().load(asset, path)
+
+    override suspend fun playSound(soundId: Long, anchorId: String?, volume: Double, loop: Boolean): SoundStreamMessage {
+        val host = audioHost()
+        val at = anchorId?.let {
+            tracking?.anchorEntity(it)
+                ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No anchor \"$it\" (detached, or from an earlier session).")
+        }
+        return host.play(soundId, at, anchorId, volume, loop)
+    }
+
+    override fun stopSound(streamId: Long) {
+        audio?.stop(streamId)
+    }
+
+    override fun unloadSound(soundId: Long?) {
+        audio?.unload(soundId)
+    }
+
+    override suspend fun loadModel(asset: String?, path: String?): Long = modelHost().load(asset, path)
+
+    override suspend fun placeModel(modelId: Long, pose: PoseMessage, anchorId: String?, scale: Double): ModelInstanceMessage {
+        val host = modelHost()
+        val at = anchorId?.let {
+            tracking?.anchorEntity(it)
+                ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No anchor \"$it\" (detached, or from an earlier session).")
+        }
+        return host.place(modelId, pose, at, anchorId, scale)
+    }
+
+    override fun moveModel(instanceId: String, pose: PoseMessage, scale: Double) {
+        val host = models ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No placed model \"$instanceId\".")
+        host.move(instanceId, pose, scale)
+    }
+
+    override fun removeModel(instanceId: String?) {
+        models?.remove(instanceId)
+    }
+
+    override fun unloadModel(modelId: Long?) {
+        models?.unload(modelId)
+    }
+
+    override fun setEnvironment(modelId: Long?) {
+        val host = if (modelId == null) models ?: return else modelHost()
+        host.setEnvironment(modelId)
+    }
+
+    override fun setPassthroughOpacity(opacity: Double?) {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        val current = session
+            ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+        val env = current.scene.spatialEnvironment
+        if (opacity != null && !current.scene.spatialCapabilities.contains(SpatialCapability.PASSTHROUGH_CONTROL)) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Passthrough control needs Full Space on a device that allows it.")
+        }
+        try {
+            env.preferredPassthroughOpacity =
+                opacity?.coerceIn(0.0, 1.0)?.toFloat() ?: SpatialEnvironment.NO_PASSTHROUGH_OPACITY_PREFERENCE
+        } catch (e: Exception) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Setting passthrough failed: ${e.message}")
+        }
+        Log.i(TAG, "Passthrough preference ${opacity ?: "cleared"} (now ${env.currentPassthroughOpacity})")
+    }
+
+    override fun getPassthroughOpacity(): Double {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        val current = session
+            ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+        return current.scene.spatialEnvironment.currentPassthroughOpacity.toDouble()
+    }
+
+    override fun setPanelDepthTest(enabled: Boolean) {
+        panelDepthTest = enabled
+        session?.let { applyPanelDepthTest(it, enabled, "the app's choice") }
+    }
+
+    /**
+     * With SceneCore's default panel depth testing, a marker panel at an
+     * anchor flickers on the XREAL Aura, and the system pointer ring
+     * flickers near it (seen hands-on; anchor pose and tracking were steady
+     * at the time). Turning depth testing off stops it, so the first marker
+     * turns it off unless the app chose with setPanelDepthTest.
+     */
+    private fun onMarkerShown() {
+        val current = session ?: return
+        if (panelDepthTest == null) applyPanelDepthTest(current, false, "anchor markers flicker with it on")
+    }
+
+    private fun applyPanelDepthTest(session: Session, enabled: Boolean, why: String) {
+        try {
+            val scene = session.scene
+            if (scene.panelClippingConfig.isDepthTestEnabled != enabled) {
+                scene.panelClippingConfig = PanelClippingConfig(isDepthTestEnabled = enabled)
+                Log.i(TAG, "Panel depth testing turned ${if (enabled) "on" else "off"} ($why)")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Setting panel depth testing failed: ${e.message}")
+        }
+    }
+
+    private fun modelHost(): ModelHost {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        val current = session
+            ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+        val context = appContext
+            ?: throw FlutterError(XrErrorCodes.ACTIVITY_DETACHED, "The plugin is not attached.")
+        val assets = flutterAssets
+        return models ?: ModelHost(current, context) { key -> assets?.getAssetFilePathByName(key) ?: "flutter_assets/$key" }
+            .also { models = it }
+    }
+
+    private fun audioHost(): AudioHost {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        val current = session
+            ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+        val context = appContext
+            ?: throw FlutterError(XrErrorCodes.ACTIVITY_DETACHED, "The plugin is not attached.")
+        val assets = flutterAssets
+        return audio ?: AudioHost(current, context) { key -> assets?.getAssetFilePathByName(key) ?: "flutter_assets/$key" }
+            .also { audio = it }
+    }
+
+    private fun trackingHost(): TrackingHost {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        val current = session
+            ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+        return tracking ?: TrackingHost(current) { onMarkerShown() }.also { tracking = it }
+    }
 
     /**
      * Validates state, then calls Jetpack XR. Runtime failures become typed

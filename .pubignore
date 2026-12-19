@@ -35,4 +35,5 @@ migrate_working_dir/
 
 # Not part of the published package.
 jarvis_mock/
+camera_probe/
 tool/

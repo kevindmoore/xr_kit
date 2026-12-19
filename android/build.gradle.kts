@@ -79,5 +79,7 @@ dependencies {
     // Jetpack XR: session, space transitions and the main panel.
     implementation("androidx.xr.scenecore:scenecore:1.0.0")
     implementation("androidx.xr.runtime:runtime:1.0.0")
+    // ARCore for Jetpack XR: head pose and anchors.
+    implementation("androidx.xr.arcore:arcore:1.0.0")
     testImplementation("org.jetbrains.kotlin:kotlin-test")
 }

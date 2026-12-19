@@ -23,7 +23,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 
 /**
- * Experimental (plan row 06): one extra Flutter surface in its own panel.
+ * Experimental (plan row 06): extra Flutter surfaces, each in its own panel
+ * and keyed by a caller-chosen id. Up to [MAX_PANELS] at once.
  *
  * The panel runs a separate Dart entrypoint in a second engine, so it has
  * its own widget tree, state and focus. Engines come from one
@@ -38,18 +39,33 @@ internal class SecondaryPanelHost {
     )
 
     private var group: FlutterEngineGroup? = null
-    private var open: Open? = null
+    private val open = LinkedHashMap<String, Open>()
 
-    val isOpen: Boolean get() = open != null
+    val isOpen: Boolean get() = open.isNotEmpty()
+
+    val openCount: Int get() = open.size
 
     suspend fun open(
+        id: String,
         activity: Activity,
         session: Session,
         entrypoint: String,
         libraryUri: String?,
         renderMode: PanelRenderModeMessage,
+        placement: PanelPlacementMessage,
+        widthPx: Int,
+        heightPx: Int,
     ): SecondaryPanelMessage {
-        close()
+        if (widthPx !in MIN_PX..MAX_PX || heightPx !in MIN_PX..MAX_PX) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Panel size must be $MIN_PX..$MAX_PX px per side; got ${widthPx}x$heightPx.")
+        }
+        if (id.isBlank()) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Panel id must not be blank.")
+        }
+        close(id)
+        if (open.size >= MAX_PANELS) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "At most $MAX_PANELS extra panels can be open; close one first (open: ${open.keys.joinToString()}).")
+        }
         val started = SystemClock.elapsedRealtime()
 
         val engineGroup = group ?: FlutterEngineGroup(activity.applicationContext).also { group = it }
@@ -85,55 +101,83 @@ internal class SecondaryPanelHost {
 
         val entity = try {
             val main = session.scene.mainPanelEntity
-            // To the right of the main panel, in the main panel's space (meters).
-            val offsetX = main.size.width / 2f + PANEL_GAP_M + PANEL_WIDTH_M / 2f
+            // Created at the main panel's centre, then moved against the
+            // chosen edge once its size in meters is known.
             PanelEntity.create(
                 session,
                 view,
-                IntSize2d(WIDTH_PX, HEIGHT_PX),
-                "xr_kit_secondary",
-                Pose(Vector3(offsetX, 0f, 0f)),
+                IntSize2d(widthPx, heightPx),
+                "xr_kit_secondary_$id",
+                Pose(Vector3(0f, 0f, 0f)),
                 main,
-            ).also { it.addComponent(MovableComponent.createSystemMovable(session)) }
+            ).also {
+                val offset = edgeOffset(
+                    placement,
+                    main.size.width, main.size.height,
+                    it.size.width, it.size.height,
+                )
+                it.setPose(Pose(Vector3(offset.first, offset.second, 0f)))
+                it.addComponent(MovableComponent.createSystemMovable(session))
+            }
         } catch (e: Exception) {
             view.detachFromFlutterEngine()
             engine.destroy()
             Log.w(TAG, "Creating the secondary panel failed", e)
             throw FlutterError(XrErrorCodes.UNSUPPORTED, "Creating the panel failed: ${e.message}")
         }
-        open = Open(engine, view, entity)
+        open[id] = Open(engine, view, entity)
 
         try {
             withTimeout(FIRST_FRAME_TIMEOUT_MS) { firstFrame.await() }
         } catch (e: TimeoutCancellationException) {
-            close()
+            close(id)
             throw FlutterError(XrErrorCodes.UNSUPPORTED, "The panel showed no Flutter frame within ${FIRST_FRAME_TIMEOUT_MS / 1000} s. Check that '$entrypoint' exists${libraryUri?.let { " in $it" } ?: " in main.dart"} and is marked @pragma('vm:entry-point'); see adb logcat -s flutter.")
         }
         val startupMs = SystemClock.elapsedRealtime() - started
-        Log.i(TAG, "Secondary panel open: $renderMode, first frame in $startupMs ms")
-        return SecondaryPanelMessage(startupMs, WIDTH_PX.toLong(), HEIGHT_PX.toLong(), renderMode)
+        Log.i(TAG, "Secondary panel '$id' open: $renderMode, $placement, ${widthPx}x$heightPx, first frame in $startupMs ms")
+        return SecondaryPanelMessage(id, startupMs, widthPx.toLong(), heightPx.toLong(), renderMode, placement)
     }
 
-    fun close() {
-        val current = open ?: return
-        open = null
-        try {
-            current.entity.dispose()
-        } catch (e: Exception) {
-            Log.w(TAG, "Disposing the secondary panel failed", e)
+    /** Closes the panel with [id], or every panel when [id] is null. */
+    fun close(id: String? = null) {
+        val ids = if (id == null) open.keys.toList() else listOf(id)
+        for (key in ids) {
+            val current = open.remove(key) ?: continue
+            try {
+                current.entity.dispose()
+            } catch (e: Exception) {
+                Log.w(TAG, "Disposing secondary panel '$key' failed", e)
+            }
+            current.view.detachFromFlutterEngine()
+            current.engine.destroy()
+            Log.i(TAG, "Secondary panel '$key' closed")
         }
-        current.view.detachFromFlutterEngine()
-        current.engine.destroy()
-        Log.i(TAG, "Secondary panel closed")
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "XrKit"
-        const val WIDTH_PX = 720
-        const val HEIGHT_PX = 900
-        // Approximate panel width for placement only; the system sizes the panel.
-        const val PANEL_WIDTH_M = 0.6f
+        const val MIN_PX = 64
+        const val MAX_PX = 4096
+        const val MAX_PANELS = 4
         const val PANEL_GAP_M = 0.05f
         const val FIRST_FRAME_TIMEOUT_MS = 10_000L
+
+        /**
+         * Centre of a panel sized [w] x [h] placed against one edge of a main
+         * panel sized [mainW] x [mainH], in the main panel's space (meters,
+         * +x right, +y up), with a [PANEL_GAP_M] gap.
+         */
+        fun edgeOffset(
+            placement: PanelPlacementMessage,
+            mainW: Float,
+            mainH: Float,
+            w: Float,
+            h: Float,
+        ): Pair<Float, Float> = when (placement) {
+            PanelPlacementMessage.RIGHT -> Pair(mainW / 2f + PANEL_GAP_M + w / 2f, 0f)
+            PanelPlacementMessage.LEFT -> Pair(-(mainW / 2f + PANEL_GAP_M + w / 2f), 0f)
+            PanelPlacementMessage.ABOVE -> Pair(0f, mainH / 2f + PANEL_GAP_M + h / 2f)
+            PanelPlacementMessage.BELOW -> Pair(0f, -(mainH / 2f + PANEL_GAP_M + h / 2f))
+        }
     }
 }

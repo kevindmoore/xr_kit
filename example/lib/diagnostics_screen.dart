@@ -125,8 +125,9 @@ class DiagnosticsScreen extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               Text(
-                'Full Space only. Runs a second Flutter engine in its own '
-                'panel. Try both render modes.',
+                'Full Space only. Each panel runs its own Flutter engine. '
+                'The side panel and toolbar have separate ids, so both can '
+                'be open at once. Try both render modes.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               SwitchListTile(
@@ -136,10 +137,25 @@ class DiagnosticsScreen extends StatelessWidget {
                 value: demo.autoOpenPanel,
                 onChanged: (v) => demo.autoOpenPanel = v,
               ),
+              SegmentedButton<XrPanelPlacement>(
+                key: const Key('panelPlacement'),
+                segments: [
+                  for (final p in XrPanelPlacement.values)
+                    ButtonSegment(value: p, label: Text(p.name)),
+                ],
+                selected: {demo.placement},
+                onSelectionChanged: (s) => demo.placement = s.first,
+              ),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 12,
                 runSpacing: 8,
                 children: [
+                  FilledButton.tonal(
+                    key: const Key('openToolbar'),
+                    onPressed: demo.busy ? null : demo.openToolbar,
+                    child: const Text('Toolbar below'),
+                  ),
                   FilledButton.tonal(
                     key: const Key('openPanelSurface'),
                     onPressed: demo.busy
@@ -159,16 +175,27 @@ class DiagnosticsScreen extends StatelessWidget {
                     onPressed: demo.busy || demo.panel == null
                         ? null
                         : demo.closePanel,
-                    child: const Text('Close'),
+                    child: const Text('Close side'),
+                  ),
+                  OutlinedButton(
+                    key: const Key('closeToolbar'),
+                    onPressed: demo.busy || demo.toolbar == null
+                        ? null
+                        : demo.closeToolbar,
+                    child: const Text('Close toolbar'),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
-                demo.panel == null
-                    ? 'No second panel open'
-                    : 'Open: ${demo.panel!.renderMode.name}, first frame in '
-                          '${demo.panel!.startup.inMilliseconds} ms',
+                demo.panels.isEmpty
+                    ? 'No extra panels open'
+                    : [
+                        for (final p in demo.panels.values)
+                          'Open: ${p.id}, ${p.renderMode.name}, '
+                              '${p.placement.name}, first frame in '
+                              '${p.startup.inMilliseconds} ms',
+                      ].join('\n'),
                 key: const Key('panelStatus'),
               ),
             ],

@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- xr_kit tracking: head pose and anchors (Tracking tab). -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
+    <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
+    <uses-permission android:name="android.permission.HAND_TRACKING" />
     <application
         android:label="xr_kit_example"
         android:name="${applicationName}"
