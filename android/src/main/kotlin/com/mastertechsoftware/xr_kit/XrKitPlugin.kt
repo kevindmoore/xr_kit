@@ -11,13 +11,18 @@ import androidx.xr.runtime.SessionCreateApkRequired
 import androidx.xr.runtime.SessionCreateResult
 import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.SessionCreateUnsupportedDevice
+import androidx.xr.runtime.DisplayBlendMode
+import androidx.xr.runtime.XrDevice
 import androidx.xr.runtime.math.FloatSize2d
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Component
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.PanelClippingConfig
 import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.ResizeEvent
+import androidx.xr.scenecore.ScenePose
 import androidx.xr.scenecore.SpatialCapability
 import androidx.xr.scenecore.SpatialEnvironment
 import androidx.xr.scenecore.scene
@@ -48,7 +53,7 @@ class XrKitPlugin :
 
     companion object {
         /** Must match kXrKitSchemaVersion in lib/src/types.dart. */
-        const val SCHEMA_VERSION = 7L
+        const val SCHEMA_VERSION = 11L
         private const val TAG = "XrKit"
         private const val PERMISSION_REQUEST_CODE = 0x58_52 // "XR"
 
@@ -327,6 +332,20 @@ class XrKitPlugin :
         }
     }
 
+    private fun sendModelEvent(event: ModelEventMessage) {
+        val api = flutterApi ?: return
+        val scope = scope ?: return
+        scope.launch {
+            try {
+                api.onModelEvent(event)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.d(TAG, "Model event not delivered: ${e.message}")
+            }
+        }
+    }
+
     // XrKitHostApi
 
     override fun getCapabilities(): CapabilitiesMessage = currentSnapshot()
@@ -348,6 +367,11 @@ class XrKitPlugin :
         placement: PanelPlacementMessage,
         widthPx: Long,
         heightPx: Long,
+        pose: PoseMessage?,
+        restoreLastPose: Boolean,
+        pinToSurfaces: Boolean,
+        parent: PanelParentMessage,
+        anchorId: String?,
     ): SecondaryPanelMessage {
         XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
         val current = session
@@ -358,12 +382,25 @@ class XrKitPlugin :
         if (state !is XrSessionState.Active || !state.spatialUiEnabled) {
             throw FlutterError(XrErrorCodes.UNSUPPORTED, "Secondary panels need Full Space.")
         }
+        // Pinning snaps to detected planes, so detection must be on (and
+        // its permission granted).
+        if (pinToSurfaces) trackingHost().ensurePlaneTracking()
         return secondaryPanel.open(
             id, attached, current, entrypoint, libraryUri, renderMode, placement,
             widthPx.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             heightPx.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
-        )
+            pose?.let { TrackingHost.fromMessage(it) },
+            restoreLastPose,
+            pinToSurfaces,
+            parent,
+            anchorId,
+        ) { tracking?.anchorEntity(it) }
     }
+
+    override fun forgetSecondaryPanelPose(id: String?) = secondaryPanel.forgetPose(id)
+
+    override fun getSecondaryPanelPose(id: String): PoseMessage? =
+        secondaryPanel.pose(id)?.let { TrackingHost.toMessage(it) }
 
     override fun closeSecondaryPanel(id: String?) = secondaryPanel.close(id)
 
@@ -400,14 +437,78 @@ class XrKitPlugin :
 
     override suspend fun getHand(side: HandSideMessage): HandMessage = trackingHost().hand(side)
 
-    override suspend fun createAnchor(pose: PoseMessage, label: String?): AnchorMessage =
-        trackingHost().createAnchor(activity, pose, label)
+    override suspend fun createAnchor(pose: PoseMessage, label: String?, persist: Boolean): AnchorMessage =
+        trackingHost().createAnchor(activity, pose, label, persist)
+
+    override suspend fun restoreAnchor(persistentId: String, timeoutMs: Long): AnchorMessage? =
+        trackingHost().restoreAnchor(persistentId, timeoutMs.coerceIn(0L, 60_000L))
+
+    override fun unpersistAnchor(persistentId: String) = trackingHost().unpersistAnchor(persistentId)
+
+    override fun getPersistedAnchorIds(): List<String> = trackingHost().persistedAnchorIds()
+
+    override fun getMainPanelPose(anchorId: String?): PoseMessage {
+        val current = spatialSession()
+        val main = current.scene.mainPanelEntity
+        val frame = frameFor(current, anchorId)
+        return TrackingHost.toMessage(main.transformPoseTo(Pose(), frame))
+    }
+
+    override fun setMainPanelPose(pose: PoseMessage, anchorId: String?) {
+        val current = spatialSession()
+        val main = current.scene.mainPanelEntity
+        val frame = frameFor(current, anchorId)
+        val parent = main.parent ?: current.scene.activitySpace
+        try {
+            main.setPose(frame.transformPoseTo(TrackingHost.fromMessage(pose), parent))
+        } catch (e: Exception) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Moving the main panel failed: ${e.message}")
+        }
+        Log.i(TAG, "Main panel moved${anchorId?.let { " relative to anchor $it" } ?: ""}")
+    }
+
+    /** Perception space, or the space that follows anchor [anchorId]. */
+    private fun frameFor(session: Session, anchorId: String?): ScenePose =
+        if (anchorId == null) session.scene.perceptionSpace
+        else tracking?.anchorEntity(anchorId)
+            ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No anchor \"$anchorId\" (detached, or from an earlier session).")
+
+    private fun spatialSession(): Session {
+        XrCapabilityProbe.requestError(features, activity != null, sessionState)?.let { throw it }
+        return session ?: throw FlutterError(XrErrorCodes.SESSION_LOST, "The XR session is not running.")
+    }
 
     override suspend fun getPlanes(): List<PlaneMessage> = trackingHost().planes()
+
+    override suspend fun hitTest(ox: Double, oy: Double, oz: Double, dx: Double, dy: Double, dz: Double): List<HitMessage> =
+        trackingHost().hitTest(
+            Vector3(ox.toFloat(), oy.toFloat(), oz.toFloat()),
+            Vector3(dx.toFloat(), dy.toFloat(), dz.toFloat()),
+        )
+
+    /** Works without a session: it asks the device, not the scene. */
+    override fun getDisplayBlendMode(): DisplayBlendModeMessage {
+        if (!features.spatialApiSupported) return DisplayBlendModeMessage.NO_DISPLAY
+        val context = appContext ?: return DisplayBlendModeMessage.UNKNOWN
+        return try {
+            when (XrDevice.getCurrentDevice(context).getPreferredDisplayBlendMode()) {
+                DisplayBlendMode.ADDITIVE -> DisplayBlendModeMessage.ADDITIVE
+                DisplayBlendMode.ALPHA_BLEND -> DisplayBlendModeMessage.ALPHA_BLEND
+                DisplayBlendMode.NO_DISPLAY -> DisplayBlendModeMessage.NO_DISPLAY
+                else -> DisplayBlendModeMessage.UNKNOWN
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Reading the display blend mode failed: ${e.message}")
+            DisplayBlendModeMessage.UNKNOWN
+        }
+    }
 
     override fun getAnchor(id: String): AnchorMessage? = tracking?.anchor(id)
 
     override fun detachAnchor(id: String?) {
+        // Panels attached to the anchor would go with its space; close them
+        // properly first so their engines stop.
+        secondaryPanel.closeAttachedTo(id)
         audio?.stopAt(id)
         models?.removeAt(id)
         tracking?.detach(id)
@@ -447,6 +548,13 @@ class XrKitPlugin :
         val host = models ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No placed model \"$instanceId\".")
         host.move(instanceId, pose, scale)
     }
+
+    override fun setModelInteraction(instanceId: String, movable: Boolean, tappable: Boolean) {
+        val host = models ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No placed model \"$instanceId\".")
+        host.setInteraction(instanceId, movable, tappable)
+    }
+
+    override suspend fun getQrCodes(): List<QrCodeMessage> = trackingHost().qrCodes()
 
     override fun removeModel(instanceId: String?) {
         models?.remove(instanceId)
@@ -521,8 +629,12 @@ class XrKitPlugin :
         val context = appContext
             ?: throw FlutterError(XrErrorCodes.ACTIVITY_DETACHED, "The plugin is not attached.")
         val assets = flutterAssets
-        return models ?: ModelHost(current, context) { key -> assets?.getAssetFilePathByName(key) ?: "flutter_assets/$key" }
-            .also { models = it }
+        return models ?: ModelHost(
+            current,
+            context,
+            { key -> assets?.getAssetFilePathByName(key) ?: "flutter_assets/$key" },
+            ::sendModelEvent,
+        ).also { models = it }
     }
 
     private fun audioHost(): AudioHost {

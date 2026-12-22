@@ -206,12 +206,21 @@ class XrAnchor {
     required this.id,
     required this.pose,
     required this.trackingState,
+    this.persistentId,
   });
 
+  /// Valid for this XR session only.
   final String id;
   final XrPose pose;
   final XrTrackingState trackingState;
 
+  /// The id it is saved under on the device, when it was created with
+  /// `persist: true` or restored. Store it and pass it to
+  /// `XrKit.restoreAnchor` after the app restarts.
+  final String? persistentId;
+
   @override
-  String toString() => 'XrAnchor($id, ${trackingState.name}, $pose)';
+  String toString() =>
+      'XrAnchor($id, ${trackingState.name}, $pose'
+      '${persistentId == null ? '' : ', saved as $persistentId'})';
 }

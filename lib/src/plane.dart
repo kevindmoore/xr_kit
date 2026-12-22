@@ -17,6 +17,37 @@ enum XrPlaneType {
 /// What the system thinks a surface is, when it can tell.
 enum XrPlaneLabel { unknown, wall, floor, ceiling, table }
 
+/// Where a ray from `XrKit.hitTest` met a real surface.
+@immutable
+class XrHit {
+  const XrHit({required this.pose, required this.distance, this.planeId});
+
+  /// The point on the surface, in perception space. Its +y is the surface
+  /// normal, so it works as an anchor pose for something resting there.
+  final XrPose pose;
+
+  /// Meters from the ray's origin.
+  final double distance;
+
+  /// The [XrPlane.id] of the surface hit, when it was a detected plane.
+  final String? planeId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is XrHit &&
+      other.pose == pose &&
+      other.distance == distance &&
+      other.planeId == planeId;
+
+  @override
+  int get hashCode => Object.hash(pose, distance, planeId);
+
+  @override
+  String toString() =>
+      'XrHit(${distance.toStringAsFixed(2)} m at ${pose.position}'
+      '${planeId == null ? '' : ', plane $planeId'})';
+}
+
 /// A flat surface the device has detected, from `XrKit.planes`.
 ///
 /// Surfaces grow and move as the device sees more of the room; poll for

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:xr_kit/xr_kit.dart';
 
+import 'draw_order.dart';
 import 'second_panel.dart'
     show secondPanelEntrypoint, secondPanelLibrary, toolbarEntrypoint;
 
@@ -67,16 +68,25 @@ class XrDemo extends ChangeNotifier {
   String? get testStatus => _testStatus;
   String? _testStatus;
 
+  /// The panel draw-order repro, shown in Diagnostics.
+  late final DrawOrderTest drawOrder = DrawOrderTest(xr);
+
   @override
   void dispose() {
+    drawOrder.dispose();
     _changes?.cancel();
     _waiter?.cancel();
     xr.dispose();
     super.dispose();
   }
 
+  /// How the display shows content, read with the capabilities.
+  XrDisplayBlendMode? get displayBlendMode => _displayBlendMode;
+  XrDisplayBlendMode? _displayBlendMode;
+
   Future<void> refresh() async {
     try {
+      _displayBlendMode = await xr.displayBlendMode();
       _onCaps(await xr.capabilities(), source: 'query');
     } on XrException catch (e) {
       _fail('Capabilities', e);
@@ -136,6 +146,24 @@ class XrDemo extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the side panel sticks to a wall or table when dragged near
+  /// one. Needs the scene understanding permission (Tracking tab).
+  bool get pinToSurfaces => _pinToSurfaces;
+  bool _pinToSurfaces = false;
+  set pinToSurfaces(bool value) {
+    _pinToSurfaces = value;
+    notifyListeners();
+  }
+
+  /// Whether the side panel stays where it opened when the main panel
+  /// moves (attached to the activity space) instead of following it.
+  bool get panelStaysPut => _panelStaysPut;
+  bool _panelStaysPut = false;
+  set panelStaysPut(bool value) {
+    _panelStaysPut = value;
+    notifyListeners();
+  }
+
   /// Experimental (plan row 06): opens [secondPanelEntrypoint] in its own
   /// panel at [placement] and logs its startup time. Replaces an open side
   /// panel; the toolbar stays.
@@ -147,6 +175,10 @@ class XrDemo extends ChangeNotifier {
       libraryUri: secondPanelLibrary,
       renderMode: mode,
       placement: _placement,
+      pinToSurfaces: _pinToSurfaces,
+      parent: _panelStaysPut
+          ? XrPanelParent.activitySpace
+          : XrPanelParent.mainPanel,
     ),
   );
 
@@ -196,6 +228,17 @@ class XrDemo extends ChangeNotifier {
       () => xr.closeExperimentalPanel(id: id),
     );
     if (ok) _panels.remove(id);
+    notifyListeners();
+    return ok;
+  }
+
+  /// Forgets where the user left each closed panel, so they reopen at
+  /// their placement. Open panels are untouched.
+  Future<bool> forgetPanelPositions() async {
+    final ok = await _request(
+      'Forget panel positions',
+      xr.forgetExperimentalPanelPose,
+    );
     notifyListeners();
     return ok;
   }

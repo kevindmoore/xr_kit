@@ -4,7 +4,13 @@ import android.content.Context
 import android.util.Log
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.FloatSize3d
+import androidx.xr.runtime.math.Ray
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.EntityMoveListener
+import androidx.xr.scenecore.InputEvent
+import androidx.xr.scenecore.InteractableComponent
+import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.GltfModel
 import androidx.xr.scenecore.GltfModelEntity
 import androidx.xr.scenecore.SpatialCapability
@@ -30,8 +36,16 @@ internal class ModelHost(
     private val context: Context,
     /** Maps a Flutter asset key to its path inside the APK's assets. */
     private val assetPath: (String) -> String,
+    /** Receives taps and moves of interactive models, on the main thread. */
+    private val onEvent: (ModelEventMessage) -> Unit = {},
 ) {
-    private class Placed(val modelId: Long, val entity: GltfModelEntity, val anchorId: String?)
+    private class Placed(val modelId: Long, val entity: GltfModelEntity, val anchorId: String?) {
+        var movable: MovableComponent? = null
+        var interactable: InteractableComponent? = null
+
+        /** Pointer direction at the last press, to tell a tap from a drag. */
+        var downDirection: androidx.xr.runtime.math.Vector3? = null
+    }
 
     private val models = HashMap<Long, GltfModel>()
     private val placed = LinkedHashMap<String, Placed>()
@@ -123,6 +137,75 @@ internal class ModelHost(
         p.entity.setScale(scale.toFloat())
     }
 
+    /**
+     * Lets the user grab and move [instanceId] with the system's move
+     * gesture ([movable]) and tap it ([tappable]). Each change replaces the
+     * previous setting.
+     */
+    fun setInteraction(instanceId: String, movable: Boolean, tappable: Boolean) {
+        val p = placed[instanceId]
+            ?: throw FlutterError(XrErrorCodes.NOT_FOUND, "No placed model \"$instanceId\".")
+        p.movable?.let { p.entity.removeComponent(it) }
+        p.movable = null
+        p.interactable?.let { p.entity.removeComponent(it) }
+        p.interactable = null
+        if (movable) {
+            val component = MovableComponent.createSystemMovable(session, false)
+            try {
+                val half = p.entity.getGltfModelBoundingBox().halfExtents
+                component.size = FloatSize3d(half.width * 2f, half.height * 2f, half.depth * 2f)
+            } catch (e: Exception) {
+                Log.d(TAG, "Sizing the move handle of $instanceId failed: ${e.message}")
+            }
+            component.addMoveListener(object : EntityMoveListener {
+                override fun onMoveStart(entity: Entity, initialInputRay: Ray, initialPose: Pose, initialScale: Float, initialParent: Entity) =
+                    send(instanceId, ModelEventKindMessage.MOVE_START)
+
+                override fun onMoveEnd(entity: Entity, finalInputRay: Ray, finalPose: Pose, finalScale: Float, updatedParent: Entity?) =
+                    send(instanceId, ModelEventKindMessage.MOVE_END)
+            })
+            if (!p.entity.addComponent(component)) {
+                throw FlutterError(XrErrorCodes.UNSUPPORTED, "Model $instanceId can't be made movable.")
+            }
+            p.movable = component
+        }
+        if (tappable) {
+            val component = InteractableComponent.create(session) { event -> onInput(instanceId, event) }
+            if (!p.entity.addComponent(component)) {
+                throw FlutterError(XrErrorCodes.UNSUPPORTED, "Model $instanceId can't take taps${if (movable) " while it is movable" else ""}.")
+            }
+            p.interactable = component
+        }
+        Log.i(TAG, "Model $instanceId: movable $movable, tappable $tappable")
+    }
+
+    /** A press and release with the pointer turning less than ~5 degrees is a tap. */
+    private fun onInput(instanceId: String, event: InputEvent) {
+        val p = placed[instanceId] ?: return
+        when (event.action) {
+            InputEvent.Action.DOWN -> p.downDirection = event.direction.toNormalized()
+            InputEvent.Action.UP -> {
+                val down = p.downDirection ?: return
+                p.downDirection = null
+                if (down.dot(event.direction.toNormalized()) > TAP_COS) send(instanceId, ModelEventKindMessage.TAP)
+            }
+            InputEvent.Action.CANCEL -> p.downDirection = null
+            else -> Unit
+        }
+    }
+
+    private fun send(instanceId: String, kind: ModelEventKindMessage) {
+        val p = placed[instanceId] ?: return
+        val pose = try {
+            if (p.anchorId != null) p.entity.getPose() else p.entity.transformPoseTo(Pose(), session.scene.perceptionSpace)
+        } catch (e: Exception) {
+            Log.w(TAG, "Reading the pose of model $instanceId failed: ${e.message}")
+            return
+        }
+        Log.i(TAG, "Model $instanceId: $kind")
+        onEvent(ModelEventMessage(instanceId, kind, TrackingHost.toMessage(pose)))
+    }
+
     /** Removes [instanceId], or every placed model when null. */
     fun remove(instanceId: String?) {
         val ids = if (instanceId == null) placed.keys.toList() else listOf(instanceId)
@@ -207,5 +290,8 @@ internal class ModelHost(
     internal companion object {
         const val TAG = "XrKit"
         const val MAX_PLACED = 32
+
+        /** cos(5 degrees). */
+        const val TAP_COS = 0.9962f
     }
 }

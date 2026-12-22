@@ -7,13 +7,16 @@ import 'src/hand.dart';
 import 'src/model.dart';
 import 'src/plane.dart';
 import 'src/pose.dart';
+import 'src/qr_code.dart';
 import 'src/sound.dart';
 import 'src/types.dart';
 import 'xr_kit_platform_interface.dart';
 
 export 'src/hand.dart' show XrHand, XrHandJoint, XrHandSide;
-export 'src/model.dart' show XrModel, XrModelInstance;
-export 'src/plane.dart' show XrPlane, XrPlaneLabel, XrPlaneType;
+export 'src/model.dart'
+    show XrModel, XrModelEvent, XrModelEventKind, XrModelInstance;
+export 'src/qr_code.dart' show XrQrCode;
+export 'src/plane.dart' show XrHit, XrPlane, XrPlaneLabel, XrPlaneType;
 export 'src/sound.dart' show XrSound, XrSoundStream;
 export 'src/pose.dart'
     show
@@ -28,9 +31,11 @@ export 'src/pose.dart'
 export 'src/types.dart'
     show
         XrCapabilities,
+        XrDisplayBlendMode,
         XrErrorCode,
         XrException,
         XrExperimentalPanel,
+        XrPanelParent,
         XrPanelPlacement,
         XrPanelRenderMode,
         XrSpaceMode,
@@ -57,6 +62,9 @@ class XrKit {
   final StreamController<XrCapabilities> _changes =
       StreamController<XrCapabilities>.broadcast();
   StreamSubscription<XrCapabilities>? _subscription;
+  final StreamController<XrModelEvent> _modelEvents =
+      StreamController<XrModelEvent>.broadcast();
+  StreamSubscription<XrModelEvent>? _modelSubscription;
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -101,6 +109,28 @@ class XrKit {
   /// [placement] picks the edge of the main panel it sits against, and
   /// [widthPx] x [heightPx] its size (each [kXrPanelMinPx]..[kXrPanelMaxPx]).
   /// A short, wide panel [XrPanelPlacement.below] works as a toolbar.
+  /// With [pose] (relative to the main panel, as [experimentalPanelPose]
+  /// reports it) the panel opens there instead. Without one, a panel whose
+  /// [id] was open before in this run reopens where it was when it closed
+  /// (wherever the user had moved it); pass [restoreLastPose] false to
+  /// open it at [placement] anyway. Positions are kept in memory only;
+  /// save [experimentalPanelPose] yourself to keep them across runs.
+  ///
+  /// [parent] picks what the panel is attached to. With
+  /// [XrPanelParent.mainPanel] (the default) it follows when the user moves
+  /// the main panel, and [pose] and [experimentalPanelPose] are relative to
+  /// the main panel. With [XrPanelParent.activitySpace] it opens at
+  /// [placement] but then stays put when the main panel moves, and poses
+  /// are in activity space. A remembered position is converted when the
+  /// same id reopens with the other parent. With [XrPanelParent.anchor]
+  /// and [anchorId] the panel is attached to that anchor: it stays at that
+  /// place in the room, its poses are in the anchor's space, and it closes
+  /// when the anchor is detached. Together with [restoreAnchor] this puts
+  /// panels back where they were after a restart.
+  ///
+  /// With [pinToSurfaces], a panel the user drags near a detected wall or
+  /// table sticks to it and stays there as they walk around. This turns on
+  /// plane detection, so it needs [XrPermission.sceneUnderstanding].
   ///
   /// Throws [ArgumentError] for a blank id or a size out of range, and
   /// [XrException] with [XrErrorCode.unsupported] outside Full Space, when
@@ -113,8 +143,18 @@ class XrKit {
     XrPanelPlacement placement = XrPanelPlacement.right,
     int widthPx = 720,
     int heightPx = 900,
+    XrPose? pose,
+    bool restoreLastPose = true,
+    bool pinToSurfaces = false,
+    XrPanelParent parent = XrPanelParent.mainPanel,
+    String? anchorId,
   }) {
     _checkNotDisposed();
+    if ((parent == XrPanelParent.anchor) != (anchorId != null)) {
+      throw ArgumentError(
+        'Pass anchorId exactly when parent is XrPanelParent.anchor.',
+      );
+    }
     if (id.trim().isEmpty) {
       throw ArgumentError.value(id, 'id', 'must not be blank');
     }
@@ -138,7 +178,39 @@ class XrKit {
       placement: placement,
       widthPx: widthPx,
       heightPx: heightPx,
+      pose: pose,
+      restoreLastPose: restoreLastPose,
+      pinToSurfaces: pinToSurfaces,
+      parent: parent,
+      anchorId: anchorId,
     );
+  }
+
+  /// **Experimental.** Where the panel with [id] is now (the user can move
+  /// panels by the system bar below them): relative to the main panel, or
+  /// in activity space for a panel opened with
+  /// [XrPanelParent.activitySpace].
+  /// For a closed panel, where it was when it closed; null when no panel
+  /// with [id] has been open in this run (or its position was forgotten).
+  /// Pass it back to [openExperimentalPanel] to put the panel there.
+  Future<XrPose?> experimentalPanelPose(String id) {
+    _checkNotDisposed();
+    return _platform.experimentalPanelPose(id);
+  }
+
+  /// **Experimental.** Forgets where the closed panel [id] was (every
+  /// panel's, when [id] is null), so it next opens at its placement.
+  Future<void> forgetExperimentalPanelPose({String? id}) {
+    _checkNotDisposed();
+    return _platform.forgetExperimentalPanelPose(id: id);
+  }
+
+  /// How the display shows app content: [XrDisplayBlendMode.additive] on
+  /// see-through glasses (dark colours vanish), [XrDisplayBlendMode.alphaBlend]
+  /// on opaque headsets, [XrDisplayBlendMode.noDisplay] on a phone.
+  Future<XrDisplayBlendMode> displayBlendMode() {
+    _checkNotDisposed();
+    return _platform.displayBlendMode();
   }
 
   /// **Experimental.** Closes the panel opened with [id] and stops its
@@ -197,11 +269,69 @@ class XrKit {
   /// on the marker flickers on the XREAL Aura, unless the app has chosen
   /// with [setPanelDepthTest].
   ///
-  /// Needs [XrPermission.sceneUnderstanding]. Throws [XrException] with
-  /// [XrErrorCode.unsupported] when tracking is unavailable.
-  Future<XrAnchor> createAnchor(XrPose pose, {String? label}) {
+  /// With [persist], the anchor is also saved on the device (Jetpack XR's
+  /// `Anchor.persist`) and [XrAnchor.persistentId] is set; keep that id to
+  /// [restoreAnchor] it after the app restarts. Saving can take a few
+  /// seconds while the device maps the area.
+  ///
+  /// Needs [XrPermission.sceneUnderstanding] (persisting too). Throws
+  /// [XrException] with [XrErrorCode.unsupported] when tracking is
+  /// unavailable or the anchor can't be saved.
+  Future<XrAnchor> createAnchor(
+    XrPose pose, {
+    String? label,
+    bool persist = false,
+  }) {
     _checkNotDisposed();
-    return _platform.createAnchor(pose, label: label);
+    return _platform.createAnchor(pose, label: label, persist: persist);
+  }
+
+  /// Brings back the anchor saved as [persistentId] (Jetpack XR's
+  /// `Anchor.load`), waiting up to [timeout] for the device to recognise
+  /// the room. Returns it tracking, at its saved place in today's
+  /// perception space; or null when nothing is saved under that id, or the
+  /// room isn't recognised in time (look around and try again).
+  ///
+  /// Needs [XrPermission.sceneUnderstanding].
+  Future<XrAnchor?> restoreAnchor(
+    String persistentId, {
+    Duration timeout = const Duration(seconds: 5),
+  }) {
+    _checkNotDisposed();
+    return _platform.restoreAnchor(persistentId, timeout: timeout);
+  }
+
+  /// Deletes the saved anchor [persistentId] from the device. An anchor
+  /// open now stays until detached.
+  ///
+  /// Throws [XrException] with [XrErrorCode.notFound] when nothing is
+  /// saved under that id.
+  Future<void> unpersistAnchor(String persistentId) {
+    _checkNotDisposed();
+    return _platform.unpersistAnchor(persistentId);
+  }
+
+  /// The ids of every anchor this app has saved on the device.
+  Future<List<String>> persistedAnchorIds() {
+    _checkNotDisposed();
+    return _platform.persistedAnchorIds();
+  }
+
+  /// The main panel's pose: in perception space, or relative to anchor
+  /// [anchorId] when set (save that to put the panel back after a restart).
+  Future<XrPose> mainPanelPose({String? anchorId}) {
+    _checkNotDisposed();
+    return _platform.mainPanelPose(anchorId: anchorId);
+  }
+
+  /// Moves the main panel to [pose]: in perception space, or relative to
+  /// anchor [anchorId] when set. A one-off move; the panel doesn't follow
+  /// the anchor afterwards, and the user can still move it.
+  ///
+  /// Throws [XrException] with [XrErrorCode.notFound] for an unknown anchor.
+  Future<void> setMainPanelPose(XrPose pose, {String? anchorId}) {
+    _checkNotDisposed();
+    return _platform.setMainPanelPose(pose, anchorId: anchorId);
   }
 
   /// Latest state of anchor [id], or null when it was detached or its
@@ -229,6 +359,25 @@ class XrKit {
   Future<List<XrPlane>> planes() {
     _checkNotDisposed();
     return _platform.planes();
+  }
+
+  /// Casts a ray from [origin] along [direction] (perception space) and
+  /// returns where it meets detected real surfaces, nearest first; empty
+  /// when it hits nothing. To find what the user is looking at, pass the
+  /// [headPose] position and its [XrPose.forward].
+  ///
+  /// The first call turns on plane detection, so early calls may find
+  /// nothing until the device has seen the room (look around for a moment).
+  /// Anchor content at [XrHit.pose] with [createAnchor].
+  ///
+  /// Needs [XrPermission.sceneUnderstanding]. Throws [ArgumentError] for a
+  /// zero [direction].
+  Future<List<XrHit>> hitTest(XrVector3 origin, XrVector3 direction) {
+    _checkNotDisposed();
+    if (direction.length == 0) {
+      throw ArgumentError.value(direction, 'direction', 'must not be zero');
+    }
+    return _platform.hitTest(origin, direction);
   }
 
   /// Loads a short sound (a few seconds of WAV, OGG or MP3) from a Flutter
@@ -334,6 +483,43 @@ class XrKit {
     return _platform.moveModel(instance, pose, scale: scale);
   }
 
+  /// Lets the user grab and move [instance] with the system's move gesture
+  /// ([movable]) and tap it ([tappable]). Both off makes it inert again.
+  /// What they do arrives on [modelEvents].
+  ///
+  /// Throws [XrException] with [XrErrorCode.notFound] for a removed model,
+  /// and [XrErrorCode.unsupported] when the system refuses.
+  Future<void> setModelInteraction(
+    XrModelInstance instance, {
+    bool movable = true,
+    bool tappable = true,
+  }) {
+    _checkNotDisposed();
+    return _platform.setModelInteraction(
+      instance,
+      movable: movable,
+      tappable: tappable,
+    );
+  }
+
+  /// Taps and moves of models made interactive with [setModelInteraction].
+  Stream<XrModelEvent> get modelEvents {
+    _checkNotDisposed();
+    _modelSubscription ??= _platform.modelEvents.listen(_modelEvents.add);
+    return _modelEvents.stream;
+  }
+
+  /// QR codes the device can see now. The first call turns on QR
+  /// detection and waits up to about 2 s for a code; poll for updates.
+  /// Anchor content at [XrQrCode.centerPose] with [createAnchor].
+  ///
+  /// Needs [XrPermission.sceneUnderstanding]; throws [XrException] with
+  /// [XrErrorCode.unsupported] when the device can't read QR codes.
+  Future<List<XrQrCode>> qrCodes() {
+    _checkNotDisposed();
+    return _platform.qrCodes();
+  }
+
   /// Removes [instance], or every placed model when null. The models stay
   /// loaded.
   Future<void> removeModel([XrModelInstance? instance]) {
@@ -424,6 +610,9 @@ class XrKit {
     _subscription = null;
     unawaited(subscription?.cancel());
     unawaited(_changes.close());
+    unawaited(_modelSubscription?.cancel());
+    _modelSubscription = null;
+    unawaited(_modelEvents.close());
   }
 
   void _checkNotDisposed() {

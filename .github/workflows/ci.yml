@@ -89,5 +89,5 @@ jobs:
         run: ./gradlew :xr_kit:testDebugUnitTest
 
       - name: Publish dry run
-        # Warns about a missing repository URL until the repo is public.
-        run: flutter pub publish --dry-run || true
+        # Fails the build on any validation warning or error.
+        run: flutter pub publish --dry-run

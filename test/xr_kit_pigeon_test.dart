@@ -144,6 +144,154 @@ void main() {
     },
   );
 
+  test('experimental panel opens at a pose and reports where it is', () async {
+    final api = _FakeHostApi();
+    final plugin = PigeonXrKit(api: api);
+    expect(api.openedPose, isNull);
+    await plugin.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'todayPanel',
+      renderMode: XrPanelRenderMode.texture,
+      placement: XrPanelPlacement.right,
+      widthPx: 640,
+      heightPx: 860,
+      pose: const XrPose(XrVector3(0.9, 0.1, 0.2)),
+    );
+    expect(api.openedPose?.px, 0.9);
+    expect(api.openedPose?.py, 0.1);
+    expect(api.openedPose?.pz, 0.2);
+    expect(api.openedPose?.qw, 1);
+
+    expect(await plugin.experimentalPanelPose('today'), isNull);
+    api.panelPose = PoseMessage(
+      px: 1,
+      py: 2,
+      pz: 3,
+      qx: 0,
+      qy: 0,
+      qz: 0,
+      qw: 1,
+    );
+    final pose = await plugin.experimentalPanelPose('today');
+    expect(api.poseAskedFor, 'today');
+    expect(pose?.position.x, 1);
+    expect(pose?.position.z, 3);
+    expect(api.openedRestore, isTrue);
+
+    await plugin.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'todayPanel',
+      renderMode: XrPanelRenderMode.texture,
+      placement: XrPanelPlacement.right,
+      widthPx: 640,
+      heightPx: 860,
+      restoreLastPose: false,
+    );
+    expect(api.openedRestore, isFalse);
+    expect(api.openedPin, isFalse);
+    expect(api.openedParent, PanelParentMessage.mainPanel);
+
+    final fixed = await plugin.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'todayPanel',
+      renderMode: XrPanelRenderMode.texture,
+      placement: XrPanelPlacement.right,
+      widthPx: 640,
+      heightPx: 860,
+      parent: XrPanelParent.activitySpace,
+    );
+    expect(api.openedParent, PanelParentMessage.activitySpace);
+    expect(fixed.parent, XrPanelParent.activitySpace);
+
+    final pinned = await plugin.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'todayPanel',
+      renderMode: XrPanelRenderMode.texture,
+      placement: XrPanelPlacement.right,
+      widthPx: 640,
+      heightPx: 860,
+      parent: XrPanelParent.anchor,
+      anchorId: 'a1',
+    );
+    expect(api.openedParent, PanelParentMessage.anchor);
+    expect(api.openedAnchor, 'a1');
+    expect(pinned.anchorId, 'a1');
+    await plugin.forgetExperimentalPanelPose(id: 'today');
+    await plugin.forgetExperimentalPanelPose();
+    expect(api.forgotten, ['today', null]);
+  });
+
+  test('saved anchors and the main panel pose map to messages', () async {
+    final api = _FakeHostApi();
+    final plugin = PigeonXrKit(api: api);
+    final saved = await plugin.createAnchor(XrPose.identity, persist: true);
+    expect(saved.persistentId, 'uuid-1');
+    expect((await plugin.createAnchor(XrPose.identity)).persistentId, isNull);
+
+    final back = await plugin.restoreAnchor(
+      'uuid-1',
+      timeout: const Duration(seconds: 3),
+    );
+    expect(api.restoreTimeoutMs, 3000);
+    expect(back?.persistentId, 'uuid-1');
+    expect(back?.pose.position.z, -2);
+    expect(await plugin.restoreAnchor('other', timeout: Duration.zero), isNull);
+    expect(await plugin.persistedAnchorIds(), ['uuid-1']);
+    await plugin.unpersistAnchor('uuid-1');
+    expect(api.unpersisted, ['uuid-1']);
+
+    final main = await plugin.mainPanelPose(anchorId: 'a2');
+    expect(api.mainPanelAnchor, 'a2');
+    expect(main.position.x, 0.1);
+    await plugin.setMainPanelPose(const XrPose(XrVector3(0, 1, 0)));
+    expect(api.mainPanelAnchor, isNull);
+    expect(api.mainPanelSet?.py, 1);
+  });
+
+  test('model input, events and QR codes map to and from messages', () async {
+    final api = _FakeHostApi();
+    final plugin = PigeonXrKit(api: api);
+    const cube = XrModelInstance(
+      id: 'm1',
+      model: XrModel(1, 'assets/cube.glb'),
+      size: XrVector3.zero,
+    );
+    await plugin.setModelInteraction(cube, movable: true, tappable: false);
+    expect(api.interactions, ['m1 true false']);
+
+    final event = PigeonXrKit.modelEventFromMessage(
+      ModelEventMessage(
+        instanceId: 'm1',
+        kind: ModelEventKindMessage.moveEnd,
+        pose: PoseMessage(px: 1, py: 2, pz: 3, qx: 0, qy: 0, qz: 0, qw: 1),
+      ),
+    );
+    expect(event.kind, XrModelEventKind.moveEnd);
+    expect(event.pose.position, const XrVector3(1, 2, 3));
+
+    final codes = await plugin.qrCodes();
+    expect(codes.single.data, 'hello');
+    expect(codes.single.width, 0.12);
+    expect(codes.single.trackingState, XrTrackingState.paused);
+    expect(codes.single.centerPose.position.z, -1);
+  });
+
+  test('display blend mode and hit test map from messages', () async {
+    final api = _FakeHostApi();
+    final plugin = PigeonXrKit(api: api);
+    expect(await plugin.displayBlendMode(), XrDisplayBlendMode.additive);
+
+    final hits = await plugin.hitTest(
+      const XrVector3(0, 0, 0),
+      const XrVector3(0, -1, -1),
+    );
+    expect(api.ray, [0, 0, 0, 0, -1, -1]);
+    expect(hits, hasLength(1));
+    expect(hits.single.planeId, 'p1');
+    expect(hits.single.distance, 1.2);
+    expect(hits.single.pose.position.y, -0.8);
+  });
+
   test('tracking calls map to and from messages', () async {
     final api = _FakeHostApi();
     final plugin = PigeonXrKit(api: api);
@@ -357,6 +505,89 @@ class _FakeHostApi implements XrKitHostApi {
   PanelRenderModeMessage? openedMode;
   PanelPlacementMessage? openedPlacement;
   final List<String?> closedIds = [];
+  PoseMessage? openedPose;
+  PoseMessage? panelPose;
+  String? poseAskedFor;
+  bool? openedRestore;
+  bool? openedPin;
+  PanelParentMessage? openedParent;
+  String? openedAnchor;
+  final List<String> interactions = [];
+
+  @override
+  Future<void> setModelInteraction(
+    String instanceId,
+    bool movable,
+    bool tappable,
+  ) async => interactions.add('$instanceId $movable $tappable');
+
+  @override
+  Future<List<QrCodeMessage>> getQrCodes() async {
+    if (error != null) throw error!;
+    return [
+      QrCodeMessage(
+        id: 'q1',
+        data: 'hello',
+        centerPose: PoseMessage(
+          px: 0,
+          py: 0,
+          pz: -1,
+          qx: 0,
+          qy: 0,
+          qz: 0,
+          qw: 1,
+        ),
+        width: 0.12,
+        height: 0.12,
+        trackingState: TrackingStateMessage.paused,
+      ),
+    ];
+  }
+
+  final List<String?> forgotten = [];
+  List<double>? ray;
+
+  @override
+  Future<void> forgetSecondaryPanelPose(String? id) async => forgotten.add(id);
+
+  @override
+  Future<DisplayBlendModeMessage> getDisplayBlendMode() async =>
+      DisplayBlendModeMessage.additive;
+
+  @override
+  Future<List<HitMessage>> hitTest(
+    double ox,
+    double oy,
+    double oz,
+    double dx,
+    double dy,
+    double dz,
+  ) async {
+    if (error != null) throw error!;
+    ray = [ox, oy, oz, dx, dy, dz];
+    return [
+      HitMessage(
+        pose: PoseMessage(
+          px: 0,
+          py: -0.8,
+          pz: -0.8,
+          qx: 0,
+          qy: 0,
+          qz: 0,
+          qw: 1,
+        ),
+        distance: 1.2,
+        planeId: 'p1',
+      ),
+    ];
+  }
+
+  @override
+  Future<PoseMessage?> getSecondaryPanelPose(String id) async {
+    if (error != null) throw error!;
+    poseAskedFor = id;
+    return panelPose;
+  }
 
   @override
   Future<SecondaryPanelMessage> openSecondaryPanel(
@@ -367,9 +598,19 @@ class _FakeHostApi implements XrKitHostApi {
     PanelPlacementMessage placement,
     int widthPx,
     int heightPx,
+    PoseMessage? pose,
+    bool restoreLastPose,
+    bool pinToSurfaces,
+    PanelParentMessage parent,
+    String? anchorId,
   ) async {
     if (error != null) throw error!;
+    openedParent = parent;
+    openedAnchor = anchorId;
+    openedRestore = restoreLastPose;
+    openedPin = pinToSurfaces;
     openedId = id;
+    openedPose = pose;
     openedEntrypoint = entrypoint;
     openedLibrary = libraryUri;
     openedMode = renderMode;
@@ -415,7 +656,11 @@ class _FakeHostApi implements XrKitHostApi {
   }
 
   @override
-  Future<AnchorMessage> createAnchor(PoseMessage pose, String? label) async {
+  Future<AnchorMessage> createAnchor(
+    PoseMessage pose,
+    String? label,
+    bool persist,
+  ) async {
     if (error != null) throw error!;
     anchoredAt = pose;
     anchorLabel = label;
@@ -423,7 +668,48 @@ class _FakeHostApi implements XrKitHostApi {
       id: 'a1',
       pose: pose,
       trackingState: TrackingStateMessage.tracking,
+      persistentId: persist ? 'uuid-1' : null,
     );
+  }
+
+  int? restoreTimeoutMs;
+  final List<String> unpersisted = [];
+  String? mainPanelAnchor;
+  PoseMessage? mainPanelSet;
+
+  @override
+  Future<AnchorMessage?> restoreAnchor(
+    String persistentId,
+    int timeoutMs,
+  ) async {
+    restoreTimeoutMs = timeoutMs;
+    return persistentId == 'uuid-1'
+        ? AnchorMessage(
+            id: 'a2',
+            pose: PoseMessage(px: 0, py: 0, pz: -2, qx: 0, qy: 0, qz: 0, qw: 1),
+            trackingState: TrackingStateMessage.tracking,
+            persistentId: persistentId,
+          )
+        : null;
+  }
+
+  @override
+  Future<void> unpersistAnchor(String persistentId) async =>
+      unpersisted.add(persistentId);
+
+  @override
+  Future<List<String>> getPersistedAnchorIds() async => ['uuid-1'];
+
+  @override
+  Future<PoseMessage> getMainPanelPose(String? anchorId) async {
+    mainPanelAnchor = anchorId;
+    return PoseMessage(px: 0.1, py: 0, pz: -1, qx: 0, qy: 0, qz: 0, qw: 1);
+  }
+
+  @override
+  Future<void> setMainPanelPose(PoseMessage pose, String? anchorId) async {
+    mainPanelSet = pose;
+    mainPanelAnchor = anchorId;
   }
 
   @override

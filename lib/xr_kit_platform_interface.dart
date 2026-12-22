@@ -4,6 +4,7 @@ import 'src/hand.dart';
 import 'src/model.dart';
 import 'src/plane.dart';
 import 'src/pose.dart';
+import 'src/qr_code.dart';
 import 'src/sound.dart';
 import 'src/types.dart';
 import 'xr_kit_pigeon.dart';
@@ -49,7 +50,21 @@ abstract class XrKitPlatform extends PlatformInterface {
     required XrPanelPlacement placement,
     required int widthPx,
     required int heightPx,
+    XrPose? pose,
+    bool restoreLastPose = true,
+    bool pinToSurfaces = false,
+    XrPanelParent parent = XrPanelParent.mainPanel,
+    String? anchorId,
   });
+
+  /// Experimental. See [XrKit.experimentalPanelPose].
+  Future<XrPose?> experimentalPanelPose(String id);
+
+  /// Experimental. See [XrKit.forgetExperimentalPanelPose].
+  Future<void> forgetExperimentalPanelPose({String? id});
+
+  /// See [XrKit.displayBlendMode].
+  Future<XrDisplayBlendMode> displayBlendMode();
 
   /// Experimental. See [XrKit.closeExperimentalPanel].
   Future<void> closeExperimentalPanel({String? id});
@@ -67,7 +82,29 @@ abstract class XrKitPlatform extends PlatformInterface {
   Future<XrHand> hand(XrHandSide side);
 
   /// See [XrKit.createAnchor].
-  Future<XrAnchor> createAnchor(XrPose pose, {String? label});
+  Future<XrAnchor> createAnchor(
+    XrPose pose, {
+    String? label,
+    bool persist = false,
+  });
+
+  /// See [XrKit.restoreAnchor].
+  Future<XrAnchor?> restoreAnchor(
+    String persistentId, {
+    required Duration timeout,
+  });
+
+  /// See [XrKit.unpersistAnchor].
+  Future<void> unpersistAnchor(String persistentId);
+
+  /// See [XrKit.persistedAnchorIds].
+  Future<List<String>> persistedAnchorIds();
+
+  /// See [XrKit.mainPanelPose].
+  Future<XrPose> mainPanelPose({String? anchorId});
+
+  /// See [XrKit.setMainPanelPose].
+  Future<void> setMainPanelPose(XrPose pose, {String? anchorId});
 
   /// See [XrKit.anchor].
   Future<XrAnchor?> anchor(String id);
@@ -95,6 +132,9 @@ abstract class XrKitPlatform extends PlatformInterface {
   /// See [XrKit.planes].
   Future<List<XrPlane>> planes();
 
+  /// See [XrKit.hitTest].
+  Future<List<XrHit>> hitTest(XrVector3 origin, XrVector3 direction);
+
   /// See [XrKit.loadModel].
   Future<XrModel> loadModel({String? asset, String? path});
 
@@ -112,6 +152,19 @@ abstract class XrKitPlatform extends PlatformInterface {
     XrPose pose, {
     required double scale,
   });
+
+  /// See [XrKit.setModelInteraction].
+  Future<void> setModelInteraction(
+    XrModelInstance instance, {
+    required bool movable,
+    required bool tappable,
+  });
+
+  /// Broadcast stream; see [XrKit.modelEvents].
+  Stream<XrModelEvent> get modelEvents;
+
+  /// See [XrKit.qrCodes].
+  Future<List<XrQrCode>> qrCodes();
 
   /// See [XrKit.removeModel].
   Future<void> removeModel([XrModelInstance? instance]);

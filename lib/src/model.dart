@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'pose.dart';
 
 /// A glTF model loaded with `XrKit.loadModel`, ready to place.
@@ -22,6 +24,51 @@ class XrModel {
 
   @override
   String toString() => 'XrModel($id, $source)';
+}
+
+/// What the user did to an interactive model.
+enum XrModelEventKind {
+  /// Pointed at it (or pinched it) and let go without dragging.
+  tap,
+
+  /// Grabbed it to move it.
+  moveStart,
+
+  /// Let go after moving it; [XrModelEvent.pose] is where it ended up.
+  moveEnd,
+}
+
+/// The user tapped or moved a model made interactive with
+/// `XrKit.setModelInteraction`, from `XrKit.modelEvents`.
+@immutable
+class XrModelEvent {
+  const XrModelEvent({
+    required this.instanceId,
+    required this.kind,
+    required this.pose,
+  });
+
+  /// The [XrModelInstance.id] of the model.
+  final String instanceId;
+  final XrModelEventKind kind;
+
+  /// The model's pose now, in the space it was placed in (relative to its
+  /// anchor, or perception space), so it can go straight to
+  /// `XrKit.moveModel`.
+  final XrPose pose;
+
+  @override
+  bool operator ==(Object other) =>
+      other is XrModelEvent &&
+      other.instanceId == instanceId &&
+      other.kind == kind &&
+      other.pose == pose;
+
+  @override
+  int get hashCode => Object.hash(instanceId, kind, pose);
+
+  @override
+  String toString() => 'XrModelEvent($instanceId, ${kind.name}, $pose)';
 }
 
 /// One placed copy of an [XrModel], returned by `XrKit.placeModel`.

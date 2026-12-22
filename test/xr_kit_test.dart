@@ -117,6 +117,73 @@ void main() {
       expect(fake.experimentalPanel, isNotNull);
     });
 
+    test('a reopened panel goes back where it was when it closed', () async {
+      await xr.requestFullSpace();
+      const moved = XrPose(XrVector3(0.8, 0.2, 0.1));
+      expect(await xr.experimentalPanelPose('today'), isNull);
+      await xr.openExperimentalPanel(id: 'today', entrypoint: 'secondPanel');
+      fake.panelPoses['today'] = moved; // The user drags it.
+      await xr.closeExperimentalPanel(id: 'today');
+      expect(await xr.experimentalPanelPose('today'), moved);
+
+      await xr.openExperimentalPanel(id: 'today', entrypoint: 'secondPanel');
+      expect(fake.panelPoses['today'], moved);
+
+      await xr.closeExperimentalPanel();
+      await xr.openExperimentalPanel(
+        id: 'today',
+        entrypoint: 'secondPanel',
+        restoreLastPose: false,
+      );
+      expect(fake.panelPoses['today'], isNull);
+
+      await xr.closeExperimentalPanel(id: 'today');
+      await xr.forgetExperimentalPanelPose(id: 'today');
+      expect(await xr.experimentalPanelPose('today'), isNull);
+      await xr.openExperimentalPanel(id: 'today', entrypoint: 'secondPanel');
+      expect(fake.panelPoses['today'], isNull);
+    });
+
+    test('a panel can stay put in activity space', () async {
+      await xr.requestFullSpace();
+      final follows = await xr.openExperimentalPanel(entrypoint: 'p');
+      expect(follows.parent, XrPanelParent.mainPanel);
+      final fixed = await xr.openExperimentalPanel(
+        id: 'fixed',
+        entrypoint: 'p',
+        parent: XrPanelParent.activitySpace,
+      );
+      expect(fixed.parent, XrPanelParent.activitySpace);
+      expect(
+        fake.experimentalPanels['fixed']!.parent,
+        XrPanelParent.activitySpace,
+      );
+      expect(fixed.toString(), contains('in activitySpace'));
+    });
+
+    test('pinning a panel to surfaces needs scene understanding', () async {
+      await xr.requestFullSpace();
+      await expectLater(
+        xr.openExperimentalPanel(
+          entrypoint: 'secondPanel',
+          pinToSurfaces: true,
+        ),
+        throwsA(
+          isA<XrException>().having(
+            (e) => e.code,
+            'code',
+            XrErrorCode.permissionDenied,
+          ),
+        ),
+      );
+      fake.grantedPermissions.add(XrPermission.sceneUnderstanding);
+      await xr.openExperimentalPanel(
+        entrypoint: 'secondPanel',
+        pinToSurfaces: true,
+      );
+      expect(fake.pinnedPanels, {kXrDefaultPanelId});
+    });
+
     test('experimental panel size is range-checked before the host', () async {
       await xr.requestFullSpace();
       fake.requests.clear();
@@ -378,7 +445,145 @@ void main() {
       expect(await xr.planes(), [table]);
       expect(table.area, closeTo(0.72, 1e-9));
     });
+
+    test('hit test finds the surface along a ray, nearest first', () async {
+      final fake = FakeXrKitPlatform.headset()
+        ..grantedPermissions.add(XrPermission.sceneUnderstanding);
+      final xr = XrKit(platform: fake);
+      addTearDown(xr.dispose);
+      const floor = XrPlane(
+        id: 'floor',
+        type: XrPlaneType.horizontalUp,
+        label: XrPlaneLabel.floor,
+        centerPose: XrPose(XrVector3(0, -1.6, 0)),
+        width: 10,
+        depth: 10,
+        trackingState: XrTrackingState.tracking,
+      );
+      const table = XrPlane(
+        id: 'table',
+        type: XrPlaneType.horizontalUp,
+        label: XrPlaneLabel.table,
+        centerPose: XrPose(XrVector3(0, -0.9, -1)),
+        width: 1,
+        depth: 1,
+        trackingState: XrTrackingState.tracking,
+      );
+      fake.detectedPlanes.addAll([floor, table]);
+
+      final down = await xr.hitTest(XrVector3.zero, const XrVector3(0, -1, -1));
+      expect(down.map((h) => h.planeId), ['table', 'floor']);
+      expect(down.first.pose.position.y, closeTo(-0.9, 1e-9));
+      expect(down.first.pose.position.z, closeTo(-0.9, 1e-9));
+      expect(down.first.distance, closeTo(0.9 * 1.41421356237, 1e-6));
+
+      expect(
+        await xr.hitTest(XrVector3.zero, const XrVector3(0, 1, 0)),
+        isEmpty,
+      );
+      expect(
+        () => xr.hitTest(XrVector3.zero, XrVector3.zero),
+        throwsArgumentError,
+      );
+    });
   });
+
+  test('a saved layout comes back after a restart', () async {
+    final fake = FakeXrKitPlatform.headset()
+      ..grantedPermissions.add(XrPermission.sceneUnderstanding);
+    await fake.requestFullSpace();
+    final xr = XrKit(platform: fake);
+    addTearDown(xr.dispose);
+
+    const desk = XrPose(XrVector3(0.5, -0.4, -1.2));
+    final anchor = await xr.createAnchor(desk, persist: true);
+    final saved = anchor.persistentId!;
+    await xr.setMainPanelPose(XrPose.identity);
+    final mainRel = await xr.mainPanelPose(anchorId: anchor.id);
+    expect(mainRel.position, const XrVector3(-0.5, 0.4, 1.2));
+    await xr.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'p',
+      parent: XrPanelParent.anchor,
+      anchorId: anchor.id,
+      pose: const XrPose(XrVector3(0.6, 0, 0)),
+    );
+
+    fake.simulateRestart();
+    expect(await xr.persistedAnchorIds(), [saved]);
+    final back = await xr.restoreAnchor(saved);
+    expect(back!.pose, desk);
+    await xr.setMainPanelPose(mainRel, anchorId: back.id);
+    expect(fake.mainPanel.position.distanceTo(XrVector3.zero), lessThan(1e-9));
+    final panel = await xr.openExperimentalPanel(
+      id: 'today',
+      entrypoint: 'p',
+      parent: XrPanelParent.anchor,
+      anchorId: back.id,
+      pose: const XrPose(XrVector3(0.6, 0, 0)),
+    );
+    expect(panel.anchorId, back.id);
+
+    // Detaching the anchor closes the panels on it.
+    await xr.detachAnchor(id: back.id);
+    expect(fake.experimentalPanels, isEmpty);
+
+    fake.recognisesRoom = false;
+    expect(await xr.restoreAnchor(saved), isNull);
+    await xr.unpersistAnchor(saved);
+    expect(await xr.persistedAnchorIds(), isEmpty);
+    expect(
+      () => xr.openExperimentalPanel(entrypoint: 'p', anchorId: 'a'),
+      throwsArgumentError,
+    );
+    expect(
+      () => xr.openExperimentalPanel(
+        entrypoint: 'p',
+        parent: XrPanelParent.anchor,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('QR codes need scene understanding', () async {
+    final fake = FakeXrKitPlatform.headset();
+    final xr = XrKit(platform: fake);
+    addTearDown(xr.dispose);
+    await expectLater(
+      xr.qrCodes(),
+      throwsA(
+        isA<XrException>().having(
+          (e) => e.code,
+          'code',
+          XrErrorCode.permissionDenied,
+        ),
+      ),
+    );
+    fake.grantedPermissions.add(XrPermission.sceneUnderstanding);
+    expect(await xr.qrCodes(), isEmpty);
+    const code = XrQrCode(
+      id: 'q1',
+      data: 'https://example.com',
+      centerPose: XrPose(XrVector3(0, 0, -1)),
+      width: 0.1,
+      height: 0.1,
+      trackingState: XrTrackingState.tracking,
+    );
+    fake.visibleQrCodes.add(code);
+    expect(await xr.qrCodes(), [code]);
+  });
+
+  test(
+    'display blend mode is additive on the glasses, none on a phone',
+    () async {
+      final glasses = XrKit(platform: FakeXrKitPlatform.headset());
+      addTearDown(glasses.dispose);
+      expect(await glasses.displayBlendMode(), XrDisplayBlendMode.additive);
+      final phone = XrKit(platform: FakeXrKitPlatform());
+      addTearDown(phone.dispose);
+      expect(await phone.displayBlendMode(), XrDisplayBlendMode.noDisplay);
+    },
+  );
 
   group('models', () {
     late FakeXrKitPlatform fake;
@@ -394,6 +599,37 @@ void main() {
     });
 
     tearDown(() => xr.dispose());
+
+    test('interactive models report taps and drags', () async {
+      await xr.requestFullSpace();
+      final model = await xr.loadModel(asset: 'assets/cube.glb');
+      final cube = await xr.placeModel(model, XrPose.identity);
+      final events = <XrModelEvent>[];
+      final sub = xr.modelEvents.listen(events.add);
+      addTearDown(sub.cancel);
+
+      fake.tapModel(cube.id); // Not interactive yet.
+      await xr.setModelInteraction(cube, movable: false);
+      expect(fake.modelInteraction[cube.id], (false, true));
+      fake.tapModel(cube.id);
+      fake.dragModel(cube.id, const XrPose(XrVector3(1, 0, 0)));
+      await xr.setModelInteraction(cube);
+      const there = XrPose(XrVector3(0, 0, -2));
+      fake.dragModel(cube.id, there);
+      await pumpEventQueue();
+      expect(events.map((e) => e.kind), [
+        XrModelEventKind.tap,
+        XrModelEventKind.moveStart,
+        XrModelEventKind.moveEnd,
+      ]);
+      expect(events.last.pose, there);
+      expect(events.last.instanceId, cube.id);
+
+      await xr.setModelInteraction(cube, movable: false, tappable: false);
+      expect(fake.modelInteraction, isEmpty);
+      await xr.removeModel(cube);
+      await expectLater(xr.setModelInteraction(cube), notFound);
+    });
 
     test('needs exactly one source and a positive scale', () async {
       expect(() => xr.loadModel(), throwsArgumentError);

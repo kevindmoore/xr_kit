@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:xr_kit/xr_kit.dart';
 
+import 'draw_order.dart';
 import 'xr_demo.dart';
 
 /// Every field of [XrCapabilities], both space requests, and the
@@ -38,6 +39,14 @@ class DiagnosticsScreen extends StatelessWidget {
                     caps.spatialApiVersion,
                   ),
                   'OpenXR': _feature(caps.openXrSupported, caps.openXrVersion),
+                  'Display': switch (demo.displayBlendMode) {
+                    null => '—',
+                    XrDisplayBlendMode.additive =>
+                      'see-through (additive: dark is transparent)',
+                    XrDisplayBlendMode.alphaBlend => 'opaque (alpha blend)',
+                    XrDisplayBlendMode.noDisplay => 'no XR display',
+                    XrDisplayBlendMode.unknown => 'unknown',
+                  },
                 },
               ),
               _Section(
@@ -127,7 +136,8 @@ class DiagnosticsScreen extends StatelessWidget {
               Text(
                 'Full Space only. Each panel runs its own Flutter engine. '
                 'The side panel and toolbar have separate ids, so both can '
-                'be open at once. Try both render modes.',
+                'be open at once. Try both render modes. Move a panel by its '
+                'bar, close it and reopen it: it comes back where you left it.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               SwitchListTile(
@@ -136,6 +146,27 @@ class DiagnosticsScreen extends StatelessWidget {
                 title: const Text('Open it when entering Full Space'),
                 value: demo.autoOpenPanel,
                 onChanged: (v) => demo.autoOpenPanel = v,
+              ),
+              SwitchListTile(
+                key: const Key('panelStaysPut'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Side panel stays put'),
+                subtitle: const Text(
+                  "Doesn't follow when you move the main panel.",
+                ),
+                value: demo.panelStaysPut,
+                onChanged: (v) => demo.panelStaysPut = v,
+              ),
+              SwitchListTile(
+                key: const Key('pinToSurfaces'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Side panel sticks to walls and tables'),
+                subtitle: const Text(
+                  'Drag it near a surface to pin it. Needs scene '
+                  'understanding (Tracking tab).',
+                ),
+                value: demo.pinToSurfaces,
+                onChanged: (v) => demo.pinToSurfaces = v,
               ),
               SegmentedButton<XrPanelPlacement>(
                 key: const Key('panelPlacement'),
@@ -184,6 +215,11 @@ class DiagnosticsScreen extends StatelessWidget {
                         : demo.closeToolbar,
                     child: const Text('Close toolbar'),
                   ),
+                  OutlinedButton(
+                    key: const Key('forgetPanelPositions'),
+                    onPressed: demo.busy ? null : demo.forgetPanelPositions,
+                    child: const Text('Forget positions'),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -198,6 +234,7 @@ class DiagnosticsScreen extends StatelessWidget {
                       ].join('\n'),
                 key: const Key('panelStatus'),
               ),
+              DrawOrderCard(test: demo.drawOrder),
             ],
           ),
         );

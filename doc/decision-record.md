@@ -317,6 +317,79 @@ Still open:
     the real floor. The room's floor is now 1.6 m below the origin.
     Walls have not shown in either try. **Environment geometry partly
     working on the Aura (floor only, so far).**
+20. Panel memory, display type and hit testing (review of Jetpack XR 1.0,
+    2026-12-20). The host keeps each experimental panel's last pose
+    (relative to the main panel) when it closes, in memory only, and
+    reopens the same id there unless the app passes a pose or
+    `restoreLastPose: false`; apps that want positions across runs save
+    `experimentalPanelPose` themselves. `displayBlendMode` reads
+    `XrDevice.getPreferredDisplayBlendMode()` without needing a session.
+    `hitTest` uses ARCore's `hitTest(session, Ray)`, which hits tracked
+    planes, so it turns plane detection on first; SceneCore's
+    `ScenePose.hitTest` (virtual content) is left for model input.
+    Bridge schema version 8. **Awaiting Aura check.**
+21. Model input, panels pinned to surfaces, QR codes (same review).
+    Models get SceneCore's system `MovableComponent` (the system moves
+    them; a move listener reports start and end) and an
+    `InteractableComponent`, whose events have no tap action, so a
+    press and release with the pointer turning under 5 degrees counts
+    as a tap. Event poses are in the space the model was placed in, so
+    they feed `moveModel` directly. Pinning uses
+    `MovableComponent.createAnchorable` in place of the system movable,
+    with plane detection turned on first; a pinned panel is reparented,
+    so panel poses are now measured against the main panel with
+    `transformPoseTo` rather than `getPose`. QR codes ask for
+    `DYNAMIC` tracking and fall back to `STATIC`. Image tracking
+    (`AugmentedImage`) is left until QR codes are proven on the Aura.
+    Bridge schema version 9. **Awaiting Aura check.**
+22. Panels that stay put. `openExperimentalPanel(parent:)` can attach a
+    panel to the activity space instead of the main panel. Its start
+    position is still worked out against the main panel's edge, then
+    converted to activity space once. Poses (given, reported and
+    remembered) are in the frame the panel was opened in; a remembered
+    pose is converted with `transformPoseTo` when the same id reopens
+    with the other parent. Bridge schema version 10. **Awaiting Aura
+    check.**
+23. Layout across restarts (for Jarvis). Perception and activity space
+    origins move between runs, so poses are saved against a persisted
+    anchor. `createAnchor(persist: true)` calls `Anchor.persist` (session
+    configured with `AnchorPersistenceMode.LOCAL` first; persist, load and
+    unpersist throw without it) and returns the anchor with its
+    `persistentId` rather than a bare UUID, so it can be used straight
+    away. `restoreAnchor` calls `Anchor.load` and waits (default 5 s) for
+    `TRACKING`; if the room isn't recognised in time the anchor is released
+    and null returned, as asked. An unknown id (`AnchorInvalidUuidException`)
+    is also null. The docs name `SCENE_UNDERSTANDING_COARSE` for creating,
+    loading and persisting anchors. `setMainPanelPose` is a one-off move
+    (the main panel isn't reparented); side panels can be parented to the
+    anchor's space and close when it is detached. Bridge schema version 11.
+    On the Aura (2026-12-21, `tool/aura_anchor_persistence.sh`): saved in
+    1.2 s; after a force-stop and relaunch the id was listed and the anchor
+    restored tracking in 172 ms, at the same position (1.01 m from the
+    head). **Persistence across an app restart verified.** Not yet tried
+    across a puck reboot or in another room. A first attempt with
+    `flutter test` failed: it uninstalls the app after each run, and the
+    system deletes an app's saved anchors on uninstall
+    (`PersistedStoragePackageUninstalledReceiver`), so the check uses a
+    probe build (`example/lib/anchor_probe.dart`) instead.
+
+24. Overlapping panels drawn in the wrong order (reported from Jarvis).
+    In Full Space the compositor doesn't draw overlapping panels far to
+    near: a nearer panel can be painted over by the main panel or by a
+    farther panel, and the order changes as the head moves. Reproduced in
+    the example (Diagnostics, "Panel draw order": two panels on an anchor
+    at the main panel, 0.25 m and 0.6 m in front of it), read from the
+    system UI scene graph with `tool/panel_draw_order.sh`. On the Aura
+    (2026-12-21), with depth testing on: SURFACE panels wrong in every
+    sample of one 6 s run (the yellow panel, 0.68–0.77 m from the head, was
+    drawn before the main and side panels at about 1 m, and the user saw
+    them cover it); TEXTURE panels wrong in 11 of 21 samples; turning depth
+    testing off and on again while open changed nothing. SceneCore 1.0 has
+    no API for draw order, so this is a **platform limit**; xr_kit can't fix
+    it. Workaround for apps: don't let panels overlap. Draft issue for
+    Google: `doc/android-xr-issue-panel-draw-order.md`. Found on the way:
+    `createAnchor` as an app's first tracking call failed with
+    `XR_ERROR_TIME_INVALID`; it now starts device tracking first.
 
 ## 6. Bugs found while building
 

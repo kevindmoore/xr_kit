@@ -98,7 +98,8 @@ internal class XrCapabilityProbeTest {
 
     @Test
     fun placesSecondaryPanelAgainstEachEdge() {
-        // Main panel 1.0 x 0.6 m, secondary 0.4 x 0.2 m, 0.05 m gap.
+        // Main panel 1.0 x 0.6 m, secondary 0.4 x 0.2 m; 0.05 m gap at the
+        // sides, 0.15 m above and below to leave room for the move bars.
         fun check(p: PanelPlacementMessage, x: Float, y: Float) {
             val (ax, ay) = SecondaryPanelHost.edgeOffset(p, 1.0f, 0.6f, 0.4f, 0.2f)
             assertEquals(x, ax, 1e-5f, "$p x")
@@ -106,8 +107,8 @@ internal class XrCapabilityProbeTest {
         }
         check(PanelPlacementMessage.RIGHT, 0.75f, 0f)
         check(PanelPlacementMessage.LEFT, -0.75f, 0f)
-        check(PanelPlacementMessage.ABOVE, 0f, 0.45f)
-        check(PanelPlacementMessage.BELOW, 0f, -0.45f)
+        check(PanelPlacementMessage.ABOVE, 0f, 0.55f)
+        check(PanelPlacementMessage.BELOW, 0f, -0.55f)
     }
 
     @Test

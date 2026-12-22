@@ -78,6 +78,10 @@ enum PanelRenderModeMessage { surface, texture }
 /// Which edge of the main panel the secondary panel sits against.
 enum PanelPlacementMessage { right, left, above, below }
 
+/// What an extra panel is attached to: the main panel (it follows when
+/// the main panel moves) or the activity space (it stays put).
+enum PanelParentMessage { mainPanel, activitySpace, anchor }
+
 /// Runtime permissions xr_kit can request.
 enum XrPermissionMessage {
   /// `android.permission.HEAD_TRACKING`: head pose.
@@ -149,6 +153,9 @@ class AnchorMessage {
   String id;
   PoseMessage pose;
   TrackingStateMessage trackingState;
+
+  /// Set when the anchor is saved on the device (persisted or restored).
+  String? persistentId;
 }
 
 enum PlaneTypeMessage { horizontalUp, horizontalDown, vertical }
@@ -179,6 +186,61 @@ class PlaneMessage {
   double depth;
   List<double> polygon;
   TrackingStateMessage trackingState;
+}
+
+/// How the display combines app content with the real world.
+enum DisplayBlendModeMessage { additive, alphaBlend, noDisplay, unknown }
+
+/// Where a ray met a real surface, nearest first.
+class HitMessage {
+  HitMessage({required this.pose, required this.distance, this.planeId});
+
+  /// On the surface, in perception space; +y is the surface normal.
+  PoseMessage pose;
+  double distance;
+
+  /// The surface's plane id from getPlanes, when it hit a plane.
+  String? planeId;
+}
+
+/// A QR code the device can see.
+class QrCodeMessage {
+  QrCodeMessage({
+    required this.id,
+    required this.data,
+    required this.centerPose,
+    required this.width,
+    required this.height,
+    required this.trackingState,
+  });
+
+  String id;
+
+  /// The decoded text.
+  String data;
+
+  /// Center of the code in perception space; +y points out of the code.
+  PoseMessage centerPose;
+  double width;
+  double height;
+  TrackingStateMessage trackingState;
+}
+
+enum ModelEventKindMessage { tap, moveStart, moveEnd }
+
+/// The user tapped or moved a placed model.
+class ModelEventMessage {
+  ModelEventMessage({
+    required this.instanceId,
+    required this.kind,
+    required this.pose,
+  });
+
+  String instanceId;
+  ModelEventKindMessage kind;
+
+  /// The model's pose now, in the space it was placed in.
+  PoseMessage pose;
 }
 
 /// A sound that started playing.
@@ -243,7 +305,10 @@ abstract class XrKitHostApi {
 
   /// Experimental (plan row 06): runs [entrypoint] in a second Flutter
   /// engine and shows it in its own panel against one edge of the main
-  /// panel ([placement]), sized [widthPx] x [heightPx]. Full Space only.
+  /// panel ([placement]), sized [widthPx] x [heightPx]. It opens at [pose]
+  /// (relative to the main panel) when given, else where panel [id] was
+  /// when it last closed if [restoreLastPose], else at the edge. Full
+  /// Space only.
   /// Completes after the panel's first frame. Opening with an [id] that is
   /// already open replaces that panel; different ids open side by side.
   @async
@@ -255,7 +320,21 @@ abstract class XrKitHostApi {
     PanelPlacementMessage placement,
     int widthPx,
     int heightPx,
+    PoseMessage? pose,
+    bool restoreLastPose,
+    bool pinToSurfaces,
+    PanelParentMessage parent,
+    String? anchorId,
   );
+
+  /// Where the panel with [id] is now, relative to the main panel (the
+  /// user may have moved it), or where it was when it last closed, or
+  /// null when it has never been open.
+  PoseMessage? getSecondaryPanelPose(String id);
+
+  /// Forgets where panel [id] was (every panel when null), so it next
+  /// opens at its edge.
+  void forgetSecondaryPanelPose(String? id);
 
   /// Closes the panel with [id] and destroys its engine, or every panel
   /// when [id] is null. No-op when nothing matches.
@@ -279,12 +358,50 @@ abstract class XrKitHostApi {
   /// Creates an anchor at [pose] (perception space). With a [label], also
   /// shows a small marker panel with that text at the anchor.
   @async
-  AnchorMessage createAnchor(PoseMessage pose, String? label);
+  AnchorMessage createAnchor(PoseMessage pose, String? label, bool persist);
+
+  /// Loads the anchor saved as [persistentId] and waits up to [timeoutMs]
+  /// for the device to recognise where it is. Null when it doesn't (the
+  /// anchor is then released) or nothing is saved under that id.
+  @async
+  AnchorMessage? restoreAnchor(String persistentId, int timeoutMs);
+
+  /// Deletes the saved anchor [persistentId]. Live anchors stay.
+  void unpersistAnchor(String persistentId);
+
+  /// Ids of every anchor this app has saved on the device.
+  List<String> getPersistedAnchorIds();
+
+  /// The main panel's pose in perception space, or relative to anchor
+  /// [anchorId] when set.
+  PoseMessage getMainPanelPose(String? anchorId);
+
+  /// Moves the main panel to [pose], in perception space or relative to
+  /// anchor [anchorId] when set. A one-off move: the panel doesn't follow
+  /// the anchor afterwards.
+  void setMainPanelPose(PoseMessage pose, String? anchorId);
 
   /// Surfaces detected so far, without those merged into others. The first
   /// call turns on plane detection, so it may return few or none at first.
   @async
   List<PlaneMessage> getPlanes();
+
+  /// Casts a ray from ([ox], [oy], [oz]) along ([dx], [dy], [dz]) in
+  /// perception space against detected real surfaces. Turns on plane
+  /// detection the first time.
+  @async
+  List<HitMessage> hitTest(
+    double ox,
+    double oy,
+    double oz,
+    double dx,
+    double dy,
+    double dz,
+  );
+
+  /// The display's blend mode: additive for see-through glasses, alpha
+  /// blend for opaque headsets.
+  DisplayBlendModeMessage getDisplayBlendMode();
 
   /// Latest pose of anchor [id], or null when there is no such anchor.
   AnchorMessage? getAnchor(String id);
@@ -333,6 +450,14 @@ abstract class XrKitHostApi {
   /// in) and sets its [scale].
   void moveModel(String instanceId, PoseMessage pose, double scale);
 
+  /// Lets the user grab and move placed model [instanceId] ([movable])
+  /// and tap it ([tappable]); events arrive through onModelEvent.
+  void setModelInteraction(String instanceId, bool movable, bool tappable);
+
+  /// QR codes the device can see. The first call turns on QR detection.
+  @async
+  List<QrCodeMessage> getQrCodes();
+
   /// Removes placed model [instanceId], or every placed model when null.
   void removeModel(String? instanceId);
 
@@ -361,4 +486,7 @@ abstract class XrKitHostApi {
 abstract class XrKitFlutterApi {
   /// Sent when the Activity attaches/detaches or the space mode changes.
   void onCapabilitiesChanged(CapabilitiesMessage capabilities);
+
+  /// Sent when the user taps or moves an interactive model.
+  void onModelEvent(ModelEventMessage event);
 }

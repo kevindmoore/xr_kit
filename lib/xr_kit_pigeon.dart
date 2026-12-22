@@ -8,6 +8,7 @@ import 'src/hand.dart';
 import 'src/model.dart';
 import 'src/plane.dart';
 import 'src/pose.dart';
+import 'src/qr_code.dart';
 import 'src/sound.dart';
 import 'src/types.dart';
 import 'xr_kit_platform_interface.dart';
@@ -25,6 +26,8 @@ class PigeonXrKit extends XrKitPlatform {
   final StreamController<XrCapabilities> _changes =
       StreamController<XrCapabilities>.broadcast();
   bool _listening = false;
+  final StreamController<XrModelEvent> _modelEvents =
+      StreamController<XrModelEvent>.broadcast();
 
   @override
   Future<XrCapabilities> capabilities() async {
@@ -59,6 +62,11 @@ class PigeonXrKit extends XrKitPlatform {
     required XrPanelPlacement placement,
     required int widthPx,
     required int heightPx,
+    XrPose? pose,
+    bool restoreLastPose = true,
+    bool pinToSurfaces = false,
+    XrPanelParent parent = XrPanelParent.mainPanel,
+    String? anchorId,
   }) => _guard(() async {
     final m = await _hostApi.openSecondaryPanel(
       id,
@@ -76,6 +84,15 @@ class PigeonXrKit extends XrKitPlatform {
       },
       widthPx,
       heightPx,
+      pose == null ? null : poseToMessage(pose),
+      restoreLastPose,
+      pinToSurfaces,
+      switch (parent) {
+        XrPanelParent.mainPanel => PanelParentMessage.mainPanel,
+        XrPanelParent.activitySpace => PanelParentMessage.activitySpace,
+        XrPanelParent.anchor => PanelParentMessage.anchor,
+      },
+      anchorId,
     );
     return XrExperimentalPanel(
       id: m.id,
@@ -92,8 +109,30 @@ class PigeonXrKit extends XrKitPlatform {
         PanelPlacementMessage.above => XrPanelPlacement.above,
         PanelPlacementMessage.below => XrPanelPlacement.below,
       },
+      parent: parent,
+      anchorId: anchorId,
     );
   });
+
+  @override
+  Future<XrPose?> experimentalPanelPose(String id) => _guard(() async {
+    final m = await _hostApi.getSecondaryPanelPose(id);
+    return m == null ? null : poseFromMessage(m);
+  });
+
+  @override
+  Future<void> forgetExperimentalPanelPose({String? id}) =>
+      _guard(() => _hostApi.forgetSecondaryPanelPose(id));
+
+  @override
+  Future<XrDisplayBlendMode> displayBlendMode() => _guard(
+    () async => switch (await _hostApi.getDisplayBlendMode()) {
+      DisplayBlendModeMessage.additive => XrDisplayBlendMode.additive,
+      DisplayBlendModeMessage.alphaBlend => XrDisplayBlendMode.alphaBlend,
+      DisplayBlendModeMessage.noDisplay => XrDisplayBlendMode.noDisplay,
+      DisplayBlendModeMessage.unknown => XrDisplayBlendMode.unknown,
+    },
+  );
 
   @override
   Future<void> closeExperimentalPanel({String? id}) =>
@@ -149,10 +188,44 @@ class PigeonXrKit extends XrKitPlatform {
   }
 
   @override
-  Future<XrAnchor> createAnchor(XrPose pose, {String? label}) => _guard(
-    () async =>
-        _anchor(await _hostApi.createAnchor(poseToMessage(pose), label)),
+  Future<XrAnchor> createAnchor(
+    XrPose pose, {
+    String? label,
+    bool persist = false,
+  }) => _guard(
+    () async => _anchor(
+      await _hostApi.createAnchor(poseToMessage(pose), label, persist),
+    ),
   );
+
+  @override
+  Future<XrAnchor?> restoreAnchor(
+    String persistentId, {
+    required Duration timeout,
+  }) => _guard(() async {
+    final m = await _hostApi.restoreAnchor(
+      persistentId,
+      timeout.inMilliseconds,
+    );
+    return m == null ? null : _anchor(m);
+  });
+
+  @override
+  Future<void> unpersistAnchor(String persistentId) =>
+      _guard(() => _hostApi.unpersistAnchor(persistentId));
+
+  @override
+  Future<List<String>> persistedAnchorIds() =>
+      _guard(_hostApi.getPersistedAnchorIds);
+
+  @override
+  Future<XrPose> mainPanelPose({String? anchorId}) => _guard(
+    () async => poseFromMessage(await _hostApi.getMainPanelPose(anchorId)),
+  );
+
+  @override
+  Future<void> setMainPanelPose(XrPose pose, {String? anchorId}) =>
+      _guard(() => _hostApi.setMainPanelPose(poseToMessage(pose), anchorId));
 
   @override
   Future<XrAnchor?> anchor(String id) => _guard(() async {
@@ -198,6 +271,27 @@ class PigeonXrKit extends XrKitPlatform {
       for (final m in await _hostApi.getPlanes()) planeFromMessage(m),
     ],
   );
+
+  @override
+  Future<List<XrHit>> hitTest(XrVector3 origin, XrVector3 direction) =>
+      _guard(() async {
+        final hits = await _hostApi.hitTest(
+          origin.x,
+          origin.y,
+          origin.z,
+          direction.x,
+          direction.y,
+          direction.z,
+        );
+        return [
+          for (final h in hits)
+            XrHit(
+              pose: poseFromMessage(h.pose),
+              distance: h.distance,
+              planeId: h.planeId,
+            ),
+        ];
+      });
 
   /// Unpacks [PlaneMessage.polygon] (x, z pairs). An odd trailing number
   /// is ignored.
@@ -263,6 +357,48 @@ class PigeonXrKit extends XrKitPlatform {
       _guard(() => _hostApi.moveModel(instance.id, poseToMessage(pose), scale));
 
   @override
+  Future<void> setModelInteraction(
+    XrModelInstance instance, {
+    required bool movable,
+    required bool tappable,
+  }) => _guard(
+    () => _hostApi.setModelInteraction(instance.id, movable, tappable),
+  );
+
+  @override
+  Stream<XrModelEvent> get modelEvents {
+    _ensureListening();
+    return _modelEvents.stream;
+  }
+
+  @visibleForTesting
+  static XrModelEvent modelEventFromMessage(ModelEventMessage m) =>
+      XrModelEvent(
+        instanceId: m.instanceId,
+        kind: switch (m.kind) {
+          ModelEventKindMessage.tap => XrModelEventKind.tap,
+          ModelEventKindMessage.moveStart => XrModelEventKind.moveStart,
+          ModelEventKindMessage.moveEnd => XrModelEventKind.moveEnd,
+        },
+        pose: poseFromMessage(m.pose),
+      );
+
+  @override
+  Future<List<XrQrCode>> qrCodes() => _guard(
+    () async => [
+      for (final m in await _hostApi.getQrCodes())
+        XrQrCode(
+          id: m.id,
+          data: m.data,
+          centerPose: poseFromMessage(m.centerPose),
+          width: m.width,
+          height: m.height,
+          trackingState: _tracking(m.trackingState),
+        ),
+    ],
+  );
+
+  @override
   Future<void> removeModel([XrModelInstance? instance]) =>
       _guard(() => _hostApi.removeModel(instance?.id));
 
@@ -301,6 +437,7 @@ class PigeonXrKit extends XrKitPlatform {
     id: m.id,
     pose: poseFromMessage(m.pose),
     trackingState: _tracking(m.trackingState),
+    persistentId: m.persistentId,
   );
 
   @visibleForTesting
@@ -398,4 +535,8 @@ class _FlutterApiHandler implements XrKitFlutterApi {
   @override
   void onCapabilitiesChanged(CapabilitiesMessage capabilities) =>
       _owner._onCapabilitiesChanged(capabilities);
+
+  @override
+  void onModelEvent(ModelEventMessage event) =>
+      _owner._modelEvents.add(PigeonXrKit.modelEventFromMessage(event));
 }

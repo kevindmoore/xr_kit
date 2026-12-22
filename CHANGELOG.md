@@ -3,6 +3,12 @@
 First development release. Partly verified on the XREAL Aura; see
 `doc/decision-record.md`.
 
+* Known platform limit: overlapping panels can be drawn in the wrong order
+  in Full Space (Android XR compositor). Documented, with a repro in the
+  example (Diagnostics, "Panel draw order") and `tool/panel_draw_order.sh`.
+* Fix: `createAnchor` as the app's first tracking call failed on the Aura
+  (XR_ERROR_TIME_INVALID, no frame yet). It now starts device tracking and
+  waits for the first pose, as `headPose` does.
 * The main panel gets system move and resize handles in Full Space, where
   Android XR draws no window controls of its own.
 * Consumer R8 rule so release builds of apps using xr_kit compile.
@@ -51,6 +57,40 @@ First development release. Partly verified on the XREAL Aura; see
   user with a loaded model; `setPassthroughOpacity(double?)` and
   `passthroughOpacity()`. Full Space only. Sample `room.glb` from
   `tool/make_cube.dart`. Bridge schema version 7.
+* Experimental panels remember where they were: a closed panel reopens
+  where the user left it (in memory, for this run).
+  `openExperimentalPanel(pose:, restoreLastPose:)`,
+  `experimentalPanelPose(id)` (also for closed panels) and
+  `forgetExperimentalPanelPose(id:)`.
+* `displayBlendMode()` reports `XrDisplayBlendMode.additive` (see-through
+  glasses), `alphaBlend` (opaque headsets) or `noDisplay`.
+* Experimental `hitTest(origin, direction)` returns `XrHit`s where a ray
+  meets detected real surfaces, nearest first. Bridge schema version 8.
+* Experimental model input: `setModelInteraction(instance, movable:,
+  tappable:)` lets the user grab, move and tap placed models; taps and
+  moves arrive on `modelEvents` as `XrModelEvent`s.
+* `openExperimentalPanel(pinToSurfaces: true)`: a panel dragged near a
+  detected wall or table sticks to it.
+* Experimental `qrCodes()` returns the `XrQrCode`s in view (decoded text,
+  center pose, size). Bridge schema version 9.
+* `openExperimentalPanel(parent: XrPanelParent.activitySpace)` attaches
+  the panel to the activity space, so it stays put when the main panel
+  moves; its poses (`pose:`, `experimentalPanelPose`) are then in
+  activity space. `XrExperimentalPanel.parent` reports it. Bridge schema
+  version 10.
+* Persistent anchors (Jetpack XR `Anchor.persist` / `Anchor.load`):
+  `createAnchor(pose, persist: true)` sets `XrAnchor.persistentId`;
+  `restoreAnchor(id, timeout:)` returns the anchor tracking, or null when
+  the room isn't recognised; `unpersistAnchor(id)`, `persistedAnchorIds()`.
+  Needs `XrPermission.sceneUnderstanding` (`SCENE_UNDERSTANDING_COARSE`).
+* `mainPanelPose(anchorId:)` and `setMainPanelPose(pose, anchorId:)` read
+  and move the main panel, in perception space or relative to an anchor.
+* `openExperimentalPanel(parent: XrPanelParent.anchor, anchorId:)`
+  attaches a panel to an anchor; its poses are in the anchor's space and
+  it closes when the anchor is detached. Bridge schema version 11.
+* Panels placed `above` or `below` the main panel now leave a 15 cm gap
+  (was 5 cm), clear of the system move bars. At 5 cm a toolbar below
+  covered the main panel's bar and couldn't be moved on the Aura.
 * `setPanelDepthTest(bool)` makes panel depth testing the app's choice;
   without it, the first anchor marker still turns it off.
 * `doc/feature-matrix.md` tracks each Jetpack XR feature and its status.

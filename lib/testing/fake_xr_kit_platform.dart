@@ -9,6 +9,7 @@ import '../src/hand.dart';
 import '../src/model.dart';
 import '../src/plane.dart';
 import '../src/pose.dart';
+import '../src/qr_code.dart';
 import '../src/sound.dart';
 import '../src/types.dart';
 import '../xr_kit_platform_interface.dart';
@@ -92,6 +93,49 @@ class FakeXrKitPlatform extends XrKitPlatform {
   XrExperimentalPanel? get experimentalPanel =>
       experimentalPanels.isEmpty ? null : experimentalPanels.values.last;
 
+  /// Where each open panel is, relative to the main panel; set an entry to
+  /// play the user moving that panel. Panels opened without a pose have none.
+  final Map<String, XrPose> panelPoses = {};
+
+  /// Where each closed panel was when it closed, as the host remembers it.
+  final Map<String, XrPose> lastPanelPoses = {};
+
+  @override
+  Future<XrPose?> experimentalPanelPose(String id) async {
+    requests.add('panelPose');
+    if (!experimentalPanels.containsKey(id)) return lastPanelPoses[id];
+    return panelPoses[id] ?? XrPose.identity;
+  }
+
+  @override
+  Future<void> forgetExperimentalPanelPose({String? id}) async {
+    requests.add('forgetPanelPose');
+    if (id == null) {
+      lastPanelPoses.clear();
+    } else {
+      lastPanelPoses.remove(id);
+    }
+  }
+
+  /// What [displayBlendMode] reports.
+  XrDisplayBlendMode blendMode = XrDisplayBlendMode.additive;
+
+  @override
+  Future<XrDisplayBlendMode> displayBlendMode() async {
+    if (!current.spatialApiSupported) return XrDisplayBlendMode.noDisplay;
+    return blendMode;
+  }
+
+  /// Remembers where the open panel [id] is before it goes away.
+  void _rememberPanel(String id) {
+    if (experimentalPanels.containsKey(id)) {
+      lastPanelPoses[id] = panelPoses[id] ?? XrPose.identity;
+    }
+  }
+
+  /// Ids of panels opened with `pinToSurfaces`.
+  final Set<String> pinnedPanels = {};
+
   /// Entrypoint passed to the last [openExperimentalPanel] call.
   String? experimentalEntrypoint;
 
@@ -107,14 +151,35 @@ class FakeXrKitPlatform extends XrKitPlatform {
     required XrPanelPlacement placement,
     required int widthPx,
     required int heightPx,
+    XrPose? pose,
+    bool restoreLastPose = true,
+    bool pinToSurfaces = false,
+    XrPanelParent parent = XrPanelParent.mainPanel,
+    String? anchorId,
   }) async {
     requests.add('openPanel');
     _throwPending();
     _require(current.spaceMode == XrSpaceMode.full);
+    if (anchorId != null && !anchors.containsKey(anchorId)) {
+      throw XrException(XrErrorCode.notFound, 'No anchor "$anchorId".');
+    }
+    _rememberPanel(id);
     experimentalPanels.remove(id);
     _require(experimentalPanels.length < kXrMaxExperimentalPanels);
+    if (pinToSurfaces) {
+      _requirePermission(XrPermission.sceneUnderstanding);
+      pinnedPanels.add(id);
+    } else {
+      pinnedPanels.remove(id);
+    }
     experimentalEntrypoint = entrypoint;
     experimentalLibraryUri = libraryUri;
+    final start = pose ?? (restoreLastPose ? lastPanelPoses[id] : null);
+    if (start != null) {
+      panelPoses[id] = start;
+    } else {
+      panelPoses.remove(id);
+    }
     return experimentalPanels[id] = XrExperimentalPanel(
       id: id,
       startup: const Duration(milliseconds: 1),
@@ -122,16 +187,23 @@ class FakeXrKitPlatform extends XrKitPlatform {
       heightPx: heightPx,
       renderMode: renderMode,
       placement: placement,
+      parent: parent,
+      anchorId: anchorId,
     );
   }
 
   @override
   Future<void> closeExperimentalPanel({String? id}) async {
     requests.add('closePanel');
+    for (final key in id == null ? [...experimentalPanels.keys] : [id]) {
+      _rememberPanel(key);
+    }
     if (id == null) {
       experimentalPanels.clear();
+      panelPoses.clear();
     } else {
       experimentalPanels.remove(id);
+      panelPoses.remove(id);
     }
   }
 
@@ -140,6 +212,7 @@ class FakeXrKitPlatform extends XrKitPlatform {
     requests.add('home');
     _throwPending();
     _require(current.canRequestHomeSpace);
+    experimentalPanels.keys.forEach(_rememberPanel);
     experimentalPanels.clear();
     emit(
       current.copyWith(
@@ -204,18 +277,104 @@ class FakeXrKitPlatform extends XrKitPlatform {
   }
 
   @override
-  Future<XrAnchor> createAnchor(XrPose pose, {String? label}) async {
+  Future<XrAnchor> createAnchor(
+    XrPose pose, {
+    String? label,
+    bool persist = false,
+  }) async {
     requests.add('createAnchor');
     _throwPending();
     _require(current.spaceMode != XrSpaceMode.unknown);
     _requirePermission(XrPermission.sceneUnderstanding);
     final id = 'anchor-${++_anchorCount}';
     if (label != null) anchorLabels[id] = label;
+    String? saved;
+    if (persist) {
+      saved = 'saved-${++_savedCount}';
+      persistedAnchors[saved] = pose;
+    }
     return anchors[id] = XrAnchor(
       id: id,
       pose: pose,
       trackingState: XrTrackingState.tracking,
+      persistentId: saved,
     );
+  }
+
+  /// Anchors saved on the "device", by persistent id, with the pose they
+  /// come back at. Survives [simulateRestart].
+  final Map<String, XrPose> persistedAnchors = {};
+  int _savedCount = 0;
+
+  /// Whether [restoreAnchor] finds the room; false plays an unrecognised
+  /// room (it returns null).
+  bool recognisesRoom = true;
+
+  /// Plays the app restarting: live anchors, panels and models go; saved
+  /// anchors stay.
+  void simulateRestart() {
+    anchors.clear();
+    anchorLabels.clear();
+    experimentalPanels.clear();
+    panelPoses.clear();
+    placedModels.clear();
+    mainPanel = XrPose.identity;
+  }
+
+  @override
+  Future<XrAnchor?> restoreAnchor(
+    String persistentId, {
+    required Duration timeout,
+  }) async {
+    requests.add('restoreAnchor');
+    _throwPending();
+    _requirePermission(XrPermission.sceneUnderstanding);
+    final pose = persistedAnchors[persistentId];
+    if (pose == null || !recognisesRoom) return null;
+    final id = 'anchor-${++_anchorCount}';
+    return anchors[id] = XrAnchor(
+      id: id,
+      pose: pose,
+      trackingState: XrTrackingState.tracking,
+      persistentId: persistentId,
+    );
+  }
+
+  @override
+  Future<void> unpersistAnchor(String persistentId) async {
+    requests.add('unpersistAnchor');
+    if (persistedAnchors.remove(persistentId) == null) {
+      throw XrException(XrErrorCode.notFound, 'No saved anchor.');
+    }
+  }
+
+  @override
+  Future<List<String>> persistedAnchorIds() async {
+    _requirePermission(XrPermission.sceneUnderstanding);
+    return persistedAnchors.keys.toList();
+  }
+
+  /// The main panel's pose in perception space.
+  XrPose mainPanel = XrPose.identity;
+
+  @override
+  Future<XrPose> mainPanelPose({String? anchorId}) async {
+    _throwPending();
+    if (anchorId == null) return mainPanel;
+    return _anchorPose(anchorId).inverse.compose(mainPanel);
+  }
+
+  @override
+  Future<void> setMainPanelPose(XrPose pose, {String? anchorId}) async {
+    requests.add('setMainPanelPose');
+    _throwPending();
+    mainPanel = anchorId == null ? pose : _anchorPose(anchorId).compose(pose);
+  }
+
+  XrPose _anchorPose(String id) {
+    final a = anchors[id];
+    if (a == null) throw XrException(XrErrorCode.notFound, 'No anchor "$id".');
+    return a.pose;
   }
 
   @override
@@ -224,6 +383,10 @@ class FakeXrKitPlatform extends XrKitPlatform {
   @override
   Future<void> detachAnchor({String? id}) async {
     requests.add('detachAnchor');
+    // Panels attached to the anchor close with it, as on the host.
+    experimentalPanels.removeWhere(
+      (_, p) => p.anchorId != null && (id == null || p.anchorId == id),
+    );
     if (id == null) {
       anchors.clear();
       anchorLabels.clear();
@@ -324,6 +487,41 @@ class FakeXrKitPlatform extends XrKitPlatform {
     return List.unmodifiable(detectedPlanes);
   }
 
+  /// Hits [hitTest] returns. When null (the default), it intersects the
+  /// ray with [detectedPlanes], treating each as an unbounded surface
+  /// within its width and depth.
+  List<XrHit>? hits;
+
+  @override
+  Future<List<XrHit>> hitTest(XrVector3 origin, XrVector3 direction) async {
+    requests.add('hitTest');
+    _throwPending();
+    _require(current.spaceMode != XrSpaceMode.unknown);
+    _requirePermission(XrPermission.sceneUnderstanding);
+    if (hits != null) return List.unmodifiable(hits!);
+    final dir = direction * (1 / direction.length);
+    final found = <XrHit>[];
+    for (final plane in detectedPlanes) {
+      final local = plane.centerPose.inverse;
+      final o = local.transformPoint(origin);
+      final d = local.orientation.rotate(dir);
+      if (d.y.abs() < 1e-9) continue;
+      final t = -o.y / d.y;
+      if (t < 0) continue;
+      final p = o + d * t;
+      if (p.x.abs() > plane.width / 2 || p.z.abs() > plane.depth / 2) continue;
+      found.add(
+        XrHit(
+          pose: XrPose(origin + dir * t, plane.centerPose.orientation),
+          distance: t,
+          planeId: plane.id,
+        ),
+      );
+    }
+    found.sort((a, b) => a.distance.compareTo(b.distance));
+    return found;
+  }
+
   /// Model sources that [loadModel] accepts. Anything else fails with
   /// [XrErrorCode.notFound].
   final Set<String> modelSources = {'assets/cube.glb'};
@@ -400,10 +598,85 @@ class FakeXrKitPlatform extends XrKitPlatform {
     modelPoses[instance.id] = (pose, scale);
   }
 
+  /// (movable, tappable) per interactive model id.
+  final Map<String, (bool, bool)> modelInteraction = {};
+
+  final StreamController<XrModelEvent> _modelEvents =
+      StreamController<XrModelEvent>.broadcast();
+
+  @override
+  Stream<XrModelEvent> get modelEvents => _modelEvents.stream;
+
+  @override
+  Future<void> setModelInteraction(
+    XrModelInstance instance, {
+    required bool movable,
+    required bool tappable,
+  }) async {
+    requests.add('setModelInteraction');
+    _throwPending();
+    if (!placedModels.containsKey(instance.id)) {
+      throw XrException(XrErrorCode.notFound, 'No placed model.');
+    }
+    if (movable || tappable) {
+      modelInteraction[instance.id] = (movable, tappable);
+    } else {
+      modelInteraction.remove(instance.id);
+    }
+  }
+
+  /// Plays the user tapping model [instanceId], as the host would report
+  /// it. Ignored unless the model is tappable.
+  void tapModel(String instanceId) {
+    if (modelInteraction[instanceId]?.$2 != true) return;
+    _modelEvents.add(
+      XrModelEvent(
+        instanceId: instanceId,
+        kind: XrModelEventKind.tap,
+        pose: modelPoses[instanceId]!.$1,
+      ),
+    );
+  }
+
+  /// Plays the user dragging model [instanceId] to [pose]. Ignored unless
+  /// the model is movable.
+  void dragModel(String instanceId, XrPose pose) {
+    if (modelInteraction[instanceId]?.$1 != true) return;
+    final from = modelPoses[instanceId]!;
+    _modelEvents.add(
+      XrModelEvent(
+        instanceId: instanceId,
+        kind: XrModelEventKind.moveStart,
+        pose: from.$1,
+      ),
+    );
+    modelPoses[instanceId] = (pose, from.$2);
+    _modelEvents.add(
+      XrModelEvent(
+        instanceId: instanceId,
+        kind: XrModelEventKind.moveEnd,
+        pose: pose,
+      ),
+    );
+  }
+
+  /// Codes returned by [qrCodes]. Tests add or replace entries.
+  final List<XrQrCode> visibleQrCodes = [];
+
+  @override
+  Future<List<XrQrCode>> qrCodes() async {
+    requests.add('qrCodes');
+    _throwPending();
+    _require(current.spaceMode != XrSpaceMode.unknown);
+    _requirePermission(XrPermission.sceneUnderstanding);
+    return List.unmodifiable(visibleQrCodes);
+  }
+
   @override
   Future<void> removeModel([XrModelInstance? instance]) async {
     requests.add('removeModel');
     if (instance == null) {
+      modelInteraction.clear();
       placedModels.clear();
     } else {
       placedModels.remove(instance.id);

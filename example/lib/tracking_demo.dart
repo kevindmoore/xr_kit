@@ -66,7 +66,37 @@ class TrackingDemo extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_modelSub?.cancel());
     super.dispose();
+  }
+
+  StreamSubscription<XrModelEvent>? _modelSub;
+
+  /// Taps on cubes since launch.
+  int get cubeTaps => _cubeTaps;
+  int _cubeTaps = 0;
+
+  /// A tapped cube turns 45 degrees; a moved one is remembered where the
+  /// user left it, so later turns start from there.
+  Future<void> _onModelEvent(XrModelEvent e) async {
+    final instance = _models.keys
+        .where((m) => m.id == e.instanceId)
+        .firstOrNull;
+    if (instance == null) return;
+    switch (e.kind) {
+      case XrModelEventKind.tap:
+        _cubeTaps++;
+        final turned = XrPose(e.pose.position, _turn(45) * e.pose.orientation);
+        _models[instance] = turned;
+        demo.log(XrEventKind.change, 'Cube tapped ($_cubeTaps)');
+        await _run('Turn tapped cube', () => xr.moveModel(instance, turned));
+      case XrModelEventKind.moveStart:
+        break;
+      case XrModelEventKind.moveEnd:
+        _models[instance] = e.pose;
+        demo.log(XrEventKind.change, 'Cube moved to ${e.pose.position}');
+        notifyListeners();
+    }
   }
 
   Future<void> refreshPermissions() => _run('Permissions', () async {
@@ -112,7 +142,44 @@ class TrackingDemo extends ChangeNotifier {
   }
 
   /// Places an anchor one meter along the gaze, with the marker upright.
-  Future<void> anchorAhead() => _run('Anchor', () async {
+  /// Anchors 1 m ahead and saves it on the device, to restore after the
+  /// app restarts.
+  Future<void> saveAnchorAhead() => anchorAhead(persist: true);
+
+  /// Brings back every anchor saved on the device, after a restart.
+  Future<void> restoreSavedAnchors() => _run('Restore anchors', () async {
+    final ids = await xr.persistedAnchorIds();
+    var back = 0;
+    for (final saved in ids) {
+      if (_anchors.values.any((a) => a.persistentId == saved)) continue;
+      final anchor = await xr.restoreAnchor(saved);
+      if (anchor == null) {
+        demo.log(
+          XrEventKind.change,
+          'Saved anchor $saved: room not recognised',
+        );
+        continue;
+      }
+      back++;
+      _anchors[anchor.id] = anchor;
+      _labels[anchor.id] = 'Restored ${++_placed}';
+      _placedAt[anchor.id] = anchor.pose;
+    }
+    demo.log(
+      XrEventKind.change,
+      'Restored $back of ${ids.length} saved anchors',
+    );
+  });
+
+  /// Deletes every anchor saved on the device.
+  Future<void> forgetSavedAnchors() => _run('Forget saved anchors', () async {
+    for (final saved in await xr.persistedAnchorIds()) {
+      await xr.unpersistAnchor(saved);
+    }
+    demo.log(XrEventKind.change, 'Saved anchors deleted');
+  });
+
+  Future<void> anchorAhead({bool persist = false}) => _run('Anchor', () async {
     final head = await xr.headPose();
     _head = head;
     if (head.trackingState != XrTrackingState.tracking) {
@@ -136,6 +203,7 @@ class TrackingDemo extends ChangeNotifier {
         ),
       ),
       label: label,
+      persist: persist,
     );
     _anchors[anchor.id] = anchor;
     _labels[anchor.id] = label;
@@ -264,6 +332,41 @@ class TrackingDemo extends ChangeNotifier {
     demo.log(XrEventKind.request, 'Cube placed ${name.toLowerCase()}');
   });
 
+  /// Where the last [cubeWhereLooking] ray landed, or null.
+  XrHit? get lastHit => _lastHit;
+  XrHit? _lastHit;
+
+  /// Casts a ray along the gaze and stands the cube where it meets a real
+  /// surface.
+  Future<void> cubeWhereLooking() => _run('Hit test', () async {
+    final head = await xr.headPose();
+    _head = head;
+    final hits = await xr.hitTest(head.pose.position, head.pose.forward);
+    if (hits.isEmpty) {
+      _lastHit = null;
+      throw const XrException(
+        XrErrorCode.notFound,
+        'Nothing hit. Look at a table or the floor for a moment, then try '
+        'again.',
+      );
+    }
+    final hit = _lastHit = hits.first;
+    final surface = _surfaces.where((p) => p.id == hit.planeId).firstOrNull;
+    final anchor = await xr.createAnchor(hit.pose);
+    final name = 'Hit ${surface?.label.name ?? 'surface'} ${++_placed}';
+    _anchors[anchor.id] = anchor;
+    _labels[anchor.id] = name;
+    _placedAt[anchor.id] = anchor.pose;
+    final pose = XrPose(const XrVector3(0, 0.1, 0), _turn(30));
+    final placed = await _placeCube(pose, anchor.id);
+    _models[placed] = pose;
+    demo.log(
+      XrEventKind.request,
+      'Cube placed where you look, ${hit.distance.toStringAsFixed(2)} m away',
+    );
+    debugPrint('XRKIT hit: $hit of ${hits.length}');
+  });
+
   /// The sample cube, loaded on first placement.
   XrModel? _cube;
 
@@ -311,16 +414,58 @@ class TrackingDemo extends ChangeNotifier {
   });
 
   Future<XrModelInstance> _placeCube(XrPose pose, String? anchorId) async {
+    XrModelInstance placed;
     try {
       _cube ??= await xr.loadModel(asset: cubeAsset);
-      return await xr.placeModel(_cube!, pose, anchorId: anchorId);
+      placed = await xr.placeModel(_cube!, pose, anchorId: anchorId);
     } on XrException catch (e) {
       // Models don't outlive the XR session; reload once and retry.
       if (e.code != XrErrorCode.notFound || anchorId != null) rethrow;
       _cube = await xr.loadModel(asset: cubeAsset);
-      return xr.placeModel(_cube!, pose);
+      placed = await xr.placeModel(_cube!, pose);
     }
+    // Cubes can be grabbed and moved, and turn when tapped.
+    _modelSub ??= xr.modelEvents.listen(_onModelEvent);
+    try {
+      await xr.setModelInteraction(placed);
+    } on XrException catch (e) {
+      demo.log(XrEventKind.error, 'Cube input: ${e.code.name} (${e.message})');
+    }
+    return placed;
   }
+
+  /// QR codes from the last [findQrCodes].
+  List<XrQrCode> get qrCodes => List.unmodifiable(_qrCodes);
+  List<XrQrCode> _qrCodes = [];
+
+  Future<void> findQrCodes() => _run('QR codes', () async {
+    _qrCodes = await xr.qrCodes();
+    demo.log(XrEventKind.change, 'QR codes: ${_qrCodes.length} in view');
+    for (final c in _qrCodes) {
+      debugPrint('XRKIT qr: $c');
+    }
+  });
+
+  /// Anchors at the first QR code and stands the cube on it.
+  Future<void> cubeOnQrCode() => _run('Cube on QR code', () async {
+    final code = _qrCodes.firstOrNull;
+    if (code == null) {
+      throw const XrException(
+        XrErrorCode.notFound,
+        'No QR code yet. Look at one and find QR codes.',
+      );
+    }
+    final anchor = await xr.createAnchor(code.centerPose);
+    final name = 'QR ${++_placed}';
+    _anchors[anchor.id] = anchor;
+    _labels[anchor.id] = name;
+    _placedAt[anchor.id] = anchor.pose;
+    // +y points out of the code; the cube is 20 cm.
+    final pose = XrPose(const XrVector3(0, 0.1, 0), _turn(30));
+    final placed = await _placeCube(pose, anchor.id);
+    _models[placed] = pose;
+    demo.log(XrEventKind.request, 'Cube placed on QR code "${code.data}"');
+  });
 
   /// Turns every placed model a further 45 degrees about its vertical axis.
   Future<void> turnModels() => _run('Turn models', () async {

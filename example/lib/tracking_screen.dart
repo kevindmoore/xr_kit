@@ -135,6 +135,21 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   onPressed: t.anchorAhead,
                   child: const Text('Anchor 1 m ahead'),
                 ),
+                FilledButton.tonal(
+                  key: const Key('saveAnchor'),
+                  onPressed: t.saveAnchorAhead,
+                  child: const Text('Saved anchor ahead'),
+                ),
+                FilledButton.tonal(
+                  key: const Key('restoreAnchors'),
+                  onPressed: t.restoreSavedAnchors,
+                  child: const Text('Restore saved'),
+                ),
+                OutlinedButton(
+                  key: const Key('forgetSavedAnchors'),
+                  onPressed: t.forgetSavedAnchors,
+                  child: const Text('Delete saved'),
+                ),
                 OutlinedButton(
                   key: const Key('refreshAnchors'),
                   onPressed: t.anchors.isEmpty ? null : t.refreshAnchors,
@@ -164,6 +179,36 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   ),
                 ),
             const Divider(height: 32),
+            Text('QR codes', style: text.titleMedium),
+            Text(
+              'Hold a printed or on-screen QR code in view, then search.',
+              style: text.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonal(
+                  key: const Key('findQrCodes'),
+                  onPressed: t.findQrCodes,
+                  child: const Text('Find QR codes'),
+                ),
+                FilledButton.tonal(
+                  key: const Key('cubeOnQrCode'),
+                  onPressed: t.qrCodes.isEmpty ? null : t.cubeOnQrCode,
+                  child: const Text('Cube on the QR code'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t.qrCodes.isEmpty
+                  ? 'No QR codes found yet'
+                  : t.qrCodes.map((c) => '"${c.data}"').join(', '),
+              key: const Key('qrStatus'),
+            ),
+            const Divider(height: 32),
             Text('Surfaces', style: text.titleMedium),
             Text(
               'Floors, walls and tables the glasses have found. Look around '
@@ -189,13 +234,22 @@ class _TrackingScreenState extends State<TrackingScreen> {
                         : 'Cube on the ${t.standSurface!.label.name}',
                   ),
                 ),
+                FilledButton.tonal(
+                  key: const Key('cubeWhereLooking'),
+                  onPressed: t.cubeWhereLooking,
+                  child: const Text('Cube where I look'),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              t.surfaces.isEmpty
-                  ? 'No surfaces found yet'
-                  : '${t.surfaces.length} found',
+              [
+                t.surfaces.isEmpty
+                    ? 'No surfaces found yet'
+                    : '${t.surfaces.length} found',
+                if (t.lastHit != null)
+                  'Last look hit ${t.lastHit!.distance.toStringAsFixed(2)} m away',
+              ].join('. '),
               key: const Key('surfaceStatus'),
             ),
             for (final p in t.surfaces.take(6))
@@ -265,7 +319,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
             Text(
               'Places a 20 cm cube (red +x, green +y, blue +z) 1 m along '
               'your gaze, or above the newest anchor so it follows it. Needs '
-              'Full Space.',
+              'Full Space. Grab a cube to move it; tap it to turn it.',
               style: text.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -358,6 +412,8 @@ class _TrackingScreenState extends State<TrackingScreen> {
                         '${t.models.map((m) => m.anchorId == null ? 'world' : t.anchorName(m.anchorId)).join(', ')}',
               key: const Key('modelStatus'),
             ),
+            if (t.cubeTaps > 0)
+              Text('Cube taps: ${t.cubeTaps}', key: const Key('cubeTaps')),
             if (t.error != null) ...[
               const SizedBox(height: 8),
               Text(

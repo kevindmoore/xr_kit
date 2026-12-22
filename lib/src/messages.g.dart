@@ -129,6 +129,10 @@ enum PanelRenderModeMessage { surface, texture }
 /// Which edge of the main panel the secondary panel sits against.
 enum PanelPlacementMessage { right, left, above, below }
 
+/// What an extra panel is attached to: the main panel (it follows when
+/// the main panel moves) or the activity space (it stays put).
+enum PanelParentMessage { mainPanel, activitySpace, anchor }
+
 /// Runtime permissions xr_kit can request.
 enum XrPermissionMessage {
   /// `android.permission.HEAD_TRACKING`: head pose.
@@ -148,6 +152,11 @@ enum TrackingStateMessage { tracking, paused, stopped }
 enum PlaneTypeMessage { horizontalUp, horizontalDown, vertical }
 
 enum PlaneLabelMessage { unknown, wall, floor, ceiling, table }
+
+/// How the display combines app content with the real world.
+enum DisplayBlendModeMessage { additive, alphaBlend, noDisplay, unknown }
+
+enum ModelEventKindMessage { tap, moveStart, moveEnd }
 
 /// Immutable snapshot of what the device and current Activity can do.
 class CapabilitiesMessage {
@@ -452,6 +461,7 @@ class AnchorMessage {
     required this.id,
     required this.pose,
     required this.trackingState,
+    this.persistentId,
   });
 
   String id;
@@ -460,8 +470,11 @@ class AnchorMessage {
 
   TrackingStateMessage trackingState;
 
+  /// Set when the anchor is saved on the device (persisted or restored).
+  String? persistentId;
+
   List<Object?> _toList() {
-    return <Object?>[id, pose, trackingState];
+    return <Object?>[id, pose, trackingState, persistentId];
   }
 
   Object encode() {
@@ -474,6 +487,7 @@ class AnchorMessage {
       id: result[0]! as String,
       pose: result[1]! as PoseMessage,
       trackingState: result[2]! as TrackingStateMessage,
+      persistentId: result[3] as String?,
     );
   }
 
@@ -488,7 +502,8 @@ class AnchorMessage {
     }
     return _deepEquals(id, other.id) &&
         _deepEquals(pose, other.pose) &&
-        _deepEquals(trackingState, other.trackingState);
+        _deepEquals(trackingState, other.trackingState) &&
+        _deepEquals(persistentId, other.persistentId);
   }
 
   @override
@@ -497,7 +512,7 @@ class AnchorMessage {
 
   @override
   String toString() {
-    return 'AnchorMessage(id: $id, pose: $pose, trackingState: $trackingState)';
+    return 'AnchorMessage(id: $id, pose: $pose, trackingState: $trackingState, persistentId: $persistentId)';
   }
 }
 
@@ -590,6 +605,187 @@ class PlaneMessage {
   @override
   String toString() {
     return 'PlaneMessage(id: $id, type: $type, label: $label, centerPose: $centerPose, width: $width, depth: $depth, polygon: $polygon, trackingState: $trackingState)';
+  }
+}
+
+/// Where a ray met a real surface, nearest first.
+class HitMessage {
+  HitMessage({required this.pose, required this.distance, this.planeId});
+
+  /// On the surface, in perception space; +y is the surface normal.
+  PoseMessage pose;
+
+  double distance;
+
+  /// The surface's plane id from getPlanes, when it hit a plane.
+  String? planeId;
+
+  List<Object?> _toList() {
+    return <Object?>[pose, distance, planeId];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static HitMessage decode(Object result) {
+    result as List<Object?>;
+    return HitMessage(
+      pose: result[0]! as PoseMessage,
+      distance: result[1]! as double,
+      planeId: result[2] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! HitMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(pose, other.pose) &&
+        _deepEquals(distance, other.distance) &&
+        _deepEquals(planeId, other.planeId);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'HitMessage(pose: $pose, distance: $distance, planeId: $planeId)';
+  }
+}
+
+/// A QR code the device can see.
+class QrCodeMessage {
+  QrCodeMessage({
+    required this.id,
+    required this.data,
+    required this.centerPose,
+    required this.width,
+    required this.height,
+    required this.trackingState,
+  });
+
+  String id;
+
+  /// The decoded text.
+  String data;
+
+  /// Center of the code in perception space; +y points out of the code.
+  PoseMessage centerPose;
+
+  double width;
+
+  double height;
+
+  TrackingStateMessage trackingState;
+
+  List<Object?> _toList() {
+    return <Object?>[id, data, centerPose, width, height, trackingState];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static QrCodeMessage decode(Object result) {
+    result as List<Object?>;
+    return QrCodeMessage(
+      id: result[0]! as String,
+      data: result[1]! as String,
+      centerPose: result[2]! as PoseMessage,
+      width: result[3]! as double,
+      height: result[4]! as double,
+      trackingState: result[5]! as TrackingStateMessage,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! QrCodeMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(data, other.data) &&
+        _deepEquals(centerPose, other.centerPose) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(trackingState, other.trackingState);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'QrCodeMessage(id: $id, data: $data, centerPose: $centerPose, width: $width, height: $height, trackingState: $trackingState)';
+  }
+}
+
+/// The user tapped or moved a placed model.
+class ModelEventMessage {
+  ModelEventMessage({
+    required this.instanceId,
+    required this.kind,
+    required this.pose,
+  });
+
+  String instanceId;
+
+  ModelEventKindMessage kind;
+
+  /// The model's pose now, in the space it was placed in.
+  PoseMessage pose;
+
+  List<Object?> _toList() {
+    return <Object?>[instanceId, kind, pose];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static ModelEventMessage decode(Object result) {
+    result as List<Object?>;
+    return ModelEventMessage(
+      instanceId: result[0]! as String,
+      kind: result[1]! as ModelEventKindMessage,
+      pose: result[2]! as PoseMessage,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ModelEventMessage || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(instanceId, other.instanceId) &&
+        _deepEquals(kind, other.kind) &&
+        _deepEquals(pose, other.pose);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'ModelEventMessage(instanceId: $instanceId, kind: $kind, pose: $pose)';
   }
 }
 
@@ -791,47 +987,65 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is PanelPlacementMessage) {
       buffer.putUint8(131);
       writeValue(buffer, value.index);
-    } else if (value is XrPermissionMessage) {
+    } else if (value is PanelParentMessage) {
       buffer.putUint8(132);
       writeValue(buffer, value.index);
-    } else if (value is HandSideMessage) {
+    } else if (value is XrPermissionMessage) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    } else if (value is TrackingStateMessage) {
+    } else if (value is HandSideMessage) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    } else if (value is PlaneTypeMessage) {
+    } else if (value is TrackingStateMessage) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    } else if (value is PlaneLabelMessage) {
+    } else if (value is PlaneTypeMessage) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    } else if (value is CapabilitiesMessage) {
+    } else if (value is PlaneLabelMessage) {
       buffer.putUint8(137);
-      writeValue(buffer, value.encode());
-    } else if (value is HandMessage) {
+      writeValue(buffer, value.index);
+    } else if (value is DisplayBlendModeMessage) {
       buffer.putUint8(138);
-      writeValue(buffer, value.encode());
-    } else if (value is PoseMessage) {
+      writeValue(buffer, value.index);
+    } else if (value is ModelEventKindMessage) {
       buffer.putUint8(139);
-      writeValue(buffer, value.encode());
-    } else if (value is TrackedPoseMessage) {
+      writeValue(buffer, value.index);
+    } else if (value is CapabilitiesMessage) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    } else if (value is AnchorMessage) {
+    } else if (value is HandMessage) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    } else if (value is PlaneMessage) {
+    } else if (value is PoseMessage) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    } else if (value is SoundStreamMessage) {
+    } else if (value is TrackedPoseMessage) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    } else if (value is ModelInstanceMessage) {
+    } else if (value is AnchorMessage) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    } else if (value is SecondaryPanelMessage) {
+    } else if (value is PlaneMessage) {
       buffer.putUint8(145);
+      writeValue(buffer, value.encode());
+    } else if (value is HitMessage) {
+      buffer.putUint8(146);
+      writeValue(buffer, value.encode());
+    } else if (value is QrCodeMessage) {
+      buffer.putUint8(147);
+      writeValue(buffer, value.encode());
+    } else if (value is ModelEventMessage) {
+      buffer.putUint8(148);
+      writeValue(buffer, value.encode());
+    } else if (value is SoundStreamMessage) {
+      buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    } else if (value is ModelInstanceMessage) {
+      buffer.putUint8(150);
+      writeValue(buffer, value.encode());
+    } else if (value is SecondaryPanelMessage) {
+      buffer.putUint8(151);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -852,36 +1066,51 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : PanelPlacementMessage.values[value];
       case 132:
         final value = readValue(buffer) as int?;
-        return value == null ? null : XrPermissionMessage.values[value];
+        return value == null ? null : PanelParentMessage.values[value];
       case 133:
         final value = readValue(buffer) as int?;
-        return value == null ? null : HandSideMessage.values[value];
+        return value == null ? null : XrPermissionMessage.values[value];
       case 134:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TrackingStateMessage.values[value];
+        return value == null ? null : HandSideMessage.values[value];
       case 135:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PlaneTypeMessage.values[value];
+        return value == null ? null : TrackingStateMessage.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PlaneLabelMessage.values[value];
+        return value == null ? null : PlaneTypeMessage.values[value];
       case 137:
-        return CapabilitiesMessage.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PlaneLabelMessage.values[value];
       case 138:
-        return HandMessage.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : DisplayBlendModeMessage.values[value];
       case 139:
-        return PoseMessage.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : ModelEventKindMessage.values[value];
       case 140:
-        return TrackedPoseMessage.decode(readValue(buffer)!);
+        return CapabilitiesMessage.decode(readValue(buffer)!);
       case 141:
-        return AnchorMessage.decode(readValue(buffer)!);
+        return HandMessage.decode(readValue(buffer)!);
       case 142:
-        return PlaneMessage.decode(readValue(buffer)!);
+        return PoseMessage.decode(readValue(buffer)!);
       case 143:
-        return SoundStreamMessage.decode(readValue(buffer)!);
+        return TrackedPoseMessage.decode(readValue(buffer)!);
       case 144:
-        return ModelInstanceMessage.decode(readValue(buffer)!);
+        return AnchorMessage.decode(readValue(buffer)!);
       case 145:
+        return PlaneMessage.decode(readValue(buffer)!);
+      case 146:
+        return HitMessage.decode(readValue(buffer)!);
+      case 147:
+        return QrCodeMessage.decode(readValue(buffer)!);
+      case 148:
+        return ModelEventMessage.decode(readValue(buffer)!);
+      case 149:
+        return SoundStreamMessage.decode(readValue(buffer)!);
+      case 150:
+        return ModelInstanceMessage.decode(readValue(buffer)!);
+      case 151:
         return SecondaryPanelMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -961,7 +1190,10 @@ class XrKitHostApi {
 
   /// Experimental (plan row 06): runs [entrypoint] in a second Flutter
   /// engine and shows it in its own panel against one edge of the main
-  /// panel ([placement]), sized [widthPx] x [heightPx]. Full Space only.
+  /// panel ([placement]), sized [widthPx] x [heightPx]. It opens at [pose]
+  /// (relative to the main panel) when given, else where panel [id] was
+  /// when it last closed if [restoreLastPose], else at the edge. Full
+  /// Space only.
   /// Completes after the panel's first frame. Opening with an [id] that is
   /// already open replaces that panel; different ids open side by side.
   Future<SecondaryPanelMessage> openSecondaryPanel(
@@ -972,6 +1204,11 @@ class XrKitHostApi {
     PanelPlacementMessage placement,
     int widthPx,
     int heightPx,
+    PoseMessage? pose,
+    bool restoreLastPose,
+    bool pinToSurfaces,
+    PanelParentMessage parent,
+    String? anchorId,
   ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.xr_kit.XrKitHostApi.openSecondaryPanel$pigeonVar_messageChannelSuffix';
@@ -989,6 +1226,11 @@ class XrKitHostApi {
         placement,
         widthPx,
         heightPx,
+        pose,
+        restoreLastPose,
+        pinToSurfaces,
+        parent,
+        anchorId,
       ],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
@@ -998,6 +1240,50 @@ class XrKitHostApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as SecondaryPanelMessage;
+  }
+
+  /// Where the panel with [id] is now, relative to the main panel (the
+  /// user may have moved it), or where it was when it last closed, or
+  /// null when it has never been open.
+  Future<PoseMessage?> getSecondaryPanelPose(String id) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getSecondaryPanelPose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as PoseMessage?;
+  }
+
+  /// Forgets where panel [id] was (every panel when null), so it next
+  /// opens at its edge.
+  Future<void> forgetSecondaryPanelPose(String? id) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.forgetSecondaryPanelPose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   /// Closes the panel with [id] and destroys its engine, or every panel
@@ -1105,7 +1391,11 @@ class XrKitHostApi {
 
   /// Creates an anchor at [pose] (perception space). With a [label], also
   /// shows a small marker panel with that text at the anchor.
-  Future<AnchorMessage> createAnchor(PoseMessage pose, String? label) async {
+  Future<AnchorMessage> createAnchor(
+    PoseMessage pose,
+    String? label,
+    bool persist,
+  ) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.xr_kit.XrKitHostApi.createAnchor$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
@@ -1114,7 +1404,7 @@ class XrKitHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[pose, label],
+      <Object?>[pose, label, persist],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
@@ -1123,6 +1413,115 @@ class XrKitHostApi {
       isNullValid: false,
     );
     return pigeonVar_replyValue! as AnchorMessage;
+  }
+
+  /// Loads the anchor saved as [persistentId] and waits up to [timeoutMs]
+  /// for the device to recognise where it is. Null when it doesn't (the
+  /// anchor is then released) or nothing is saved under that id.
+  Future<AnchorMessage?> restoreAnchor(
+    String persistentId,
+    int timeoutMs,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.restoreAnchor$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[persistentId, timeoutMs],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as AnchorMessage?;
+  }
+
+  /// Deletes the saved anchor [persistentId]. Live anchors stay.
+  Future<void> unpersistAnchor(String persistentId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.unpersistAnchor$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[persistentId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Ids of every anchor this app has saved on the device.
+  Future<List<String>> getPersistedAnchorIds() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getPersistedAnchorIds$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<String>();
+  }
+
+  /// The main panel's pose in perception space, or relative to anchor
+  /// [anchorId] when set.
+  Future<PoseMessage> getMainPanelPose(String? anchorId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getMainPanelPose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[anchorId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as PoseMessage;
+  }
+
+  /// Moves the main panel to [pose], in perception space or relative to
+  /// anchor [anchorId] when set. A one-off move: the panel doesn't follow
+  /// the anchor afterwards.
+  Future<void> setMainPanelPose(PoseMessage pose, String? anchorId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.setMainPanelPose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[pose, anchorId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   /// Surfaces detected so far, without those merged into others. The first
@@ -1143,6 +1542,56 @@ class XrKitHostApi {
       isNullValid: false,
     );
     return (pigeonVar_replyValue! as List<Object?>).cast<PlaneMessage>();
+  }
+
+  /// Casts a ray from ([ox], [oy], [oz]) along ([dx], [dy], [dz]) in
+  /// perception space against detected real surfaces. Turns on plane
+  /// detection the first time.
+  Future<List<HitMessage>> hitTest(
+    double ox,
+    double oy,
+    double oz,
+    double dx,
+    double dy,
+    double dz,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.hitTest$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[ox, oy, oz, dx, dy, dz],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<HitMessage>();
+  }
+
+  /// The display's blend mode: additive for see-through glasses, alpha
+  /// blend for opaque headsets.
+  Future<DisplayBlendModeMessage> getDisplayBlendMode() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getDisplayBlendMode$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as DisplayBlendModeMessage;
   }
 
   /// Latest pose of anchor [id], or null when there is no such anchor.
@@ -1350,6 +1799,50 @@ class XrKitHostApi {
     );
   }
 
+  /// Lets the user grab and move placed model [instanceId] ([movable])
+  /// and tap it ([tappable]); events arrive through onModelEvent.
+  Future<void> setModelInteraction(
+    String instanceId,
+    bool movable,
+    bool tappable,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.setModelInteraction$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[instanceId, movable, tappable],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// QR codes the device can see. The first call turns on QR detection.
+  Future<List<QrCodeMessage>> getQrCodes() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.xr_kit.XrKitHostApi.getQrCodes$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<QrCodeMessage>();
+  }
+
   /// Removes placed model [instanceId], or every placed model when null.
   Future<void> removeModel(String? instanceId) async {
     final pigeonVar_channelName =
@@ -1481,6 +1974,9 @@ abstract class XrKitFlutterApi {
   /// Sent when the Activity attaches/detaches or the space mode changes.
   void onCapabilitiesChanged(CapabilitiesMessage capabilities);
 
+  /// Sent when the user taps or moves an interactive model.
+  void onModelEvent(ModelEventMessage event);
+
   static void setUp(
     XrKitFlutterApi? api, {
     BinaryMessenger? binaryMessenger,
@@ -1504,6 +2000,31 @@ abstract class XrKitFlutterApi {
               args[0]! as CapabilitiesMessage;
           try {
             api.onCapabilitiesChanged(arg_capabilities);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.xr_kit.XrKitFlutterApi.onModelEvent$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final ModelEventMessage arg_event = args[0]! as ModelEventMessage;
+          try {
+            api.onModelEvent(arg_event);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

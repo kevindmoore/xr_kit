@@ -11,28 +11,37 @@ import androidx.xr.arcore.Anchor
 import androidx.xr.arcore.AnchorCreateResourcesExhausted
 import androidx.xr.arcore.AnchorCreateSuccess
 import androidx.xr.arcore.AnchorCreateTrackingUnavailable
+import androidx.xr.arcore.AnchorInvalidUuidException
 import androidx.xr.arcore.ArDevice
 import androidx.xr.arcore.Hand
 import androidx.xr.arcore.HandJointType
+import androidx.xr.arcore.hitTest
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.PlaneLabel
 import androidx.xr.arcore.PlaneType
+import androidx.xr.arcore.QrCode
 import androidx.xr.arcore.TrackingState
+import androidx.xr.runtime.AnchorPersistenceMode
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.HandTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
+import androidx.xr.runtime.QrCodeTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionConfigureSuccess
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.PanelEntity
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -56,6 +65,9 @@ internal class TrackingHost(
      */
     private class Placed(val anchor: Anchor) {
         var space: AnchorSpace? = null
+
+        /** Its id on the device, once persisted or when restored. */
+        var persistentId: String? = null
         val children = mutableListOf<Entity>()
     }
 
@@ -63,11 +75,27 @@ internal class TrackingHost(
     private var deviceTrackingOn = false
     private var handTrackingOn = false
     private var planeTrackingOn = false
+    private var qrTrackingOn = false
+    private var persistenceOn = false
+
+    /** Stable ids for the QR codes seen so far. */
+    private val qrIds = HashMap<QrCode, String>()
 
     /** Stable ids for the planes seen so far. */
     private val planeIds = HashMap<Plane, String>()
 
     suspend fun headPose(): TrackedPoseMessage {
+        val state = startDeviceTracking().state.value
+        return TrackedPoseMessage(toMessage(state.devicePose), toMessage(state.trackingState))
+    }
+
+    /**
+     * Turns on device tracking once and waits briefly for the first real
+     * pose. Until then the session has no frame, and Anchor.create fails
+     * with XR_ERROR_TIME_INVALID (seen on the Aura when an anchor was the
+     * first tracking call).
+     */
+    private suspend fun startDeviceTracking(): ArDevice {
         val firstRead = !deviceTrackingOn
         if (firstRead) {
             configure("Head tracking") {
@@ -92,8 +120,7 @@ internal class TrackingHost(
                 device.state.first { it.trackingState == TrackingState.TRACKING }
             }
         }
-        val state = device.state.value
-        return TrackedPoseMessage(toMessage(state.devicePose), toMessage(state.trackingState))
+        return device
     }
 
     fun hand(side: HandSideMessage): HandMessage {
@@ -116,16 +143,83 @@ internal class TrackingHost(
     }
 
     /**
+     * Real surfaces along a ray, nearest first. Plane detection must be on
+     * for there to be anything to hit, so the first call turns it on.
+     */
+    fun hitTest(origin: Vector3, direction: Vector3): List<HitMessage> {
+        ensurePlaneTracking()
+        val hits = try {
+            hitTest(session, Ray(origin, direction))
+        } catch (e: SecurityException) {
+            throw permissionError("Hit testing", e)
+        } catch (e: IllegalStateException) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Hit testing is unavailable: ${e.message}")
+        }
+        return hits.sortedBy { it.distance }.map { hit ->
+            HitMessage(
+                pose = toMessage(hit.hitPose),
+                distance = hit.distance.toDouble(),
+                planeId = (hit.trackable as? Plane)?.let { planeIds.getOrPut(it) { UUID.randomUUID().toString() } },
+            )
+        }
+    }
+
+    /**
+     * QR codes in view. The first call turns QR detection on (tracking
+     * moving codes where the device can, else still ones) and waits
+     * briefly for a first code.
+     */
+    suspend fun qrCodes(): List<QrCodeMessage> {
+        val firstRead = !qrTrackingOn
+        if (firstRead) {
+            try {
+                configure("QR codes (moving)") { it.setQrCodeTracking(QrCodeTrackingMode.DYNAMIC) }
+            } catch (e: FlutterError) {
+                if (e.code != XrErrorCodes.UNSUPPORTED) throw e
+                configure("QR codes") { it.setQrCodeTracking(QrCodeTrackingMode.STATIC) }
+            }
+            qrTrackingOn = true
+        }
+        val flow = try {
+            QrCode.subscribe(session)
+        } catch (e: SecurityException) {
+            throw permissionError("QR detection", e)
+        } catch (e: IllegalStateException) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "QR detection is unavailable: ${e.message}")
+        }
+        if (firstRead) {
+            withTimeoutOrNull(FIRST_QR_TIMEOUT_MS) { flow.first { it.isNotEmpty() } }
+        }
+        val current = flow.value
+        qrIds.keys.retainAll(current.toSet())
+        return current.map { code ->
+            val state = code.state.value
+            QrCodeMessage(
+                id = qrIds.getOrPut(code) { UUID.randomUUID().toString() },
+                data = state.data,
+                centerPose = toMessage(state.centerPose),
+                width = state.extents.width.toDouble(),
+                height = state.extents.height.toDouble(),
+                trackingState = toMessage(state.trackingState),
+            )
+        }
+    }
+
+    /** Turns plane detection on, if it isn't yet. Panels pinned to surfaces need it too. */
+    fun ensurePlaneTracking() {
+        if (planeTrackingOn) return
+        configure("Plane detection") { it.setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL) }
+        planeTrackingOn = true
+    }
+
+    /**
      * Detected surfaces, without those merged into a larger one
      * (`subsumedBy`). The first call turns on plane detection and waits
      * briefly for a first result.
      */
     suspend fun planes(): List<PlaneMessage> {
         val firstRead = !planeTrackingOn
-        if (firstRead) {
-            configure("Plane detection") { it.setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL) }
-            planeTrackingOn = true
-        }
+        ensurePlaneTracking()
         val flow = try {
             Plane.subscribe(session)
         } catch (e: SecurityException) {
@@ -169,7 +263,9 @@ internal class TrackingHost(
         }
     }
 
-    fun createAnchor(activity: Activity?, pose: PoseMessage, label: String?): AnchorMessage {
+    suspend fun createAnchor(activity: Activity?, pose: PoseMessage, label: String?, persist: Boolean = false): AnchorMessage {
+        if (persist) ensurePersistence()
+        startDeviceTracking()
         val result = try {
             Anchor.create(session, fromMessage(pose))
         } catch (e: SecurityException) {
@@ -189,9 +285,105 @@ internal class TrackingHost(
         val id = UUID.randomUUID().toString()
         val placed = Placed(anchor)
         anchors[id] = placed
+        if (persist) {
+            placed.persistentId = try {
+                withTimeout(PERSIST_TIMEOUT_MS) { anchor.persist() }.toString()
+            } catch (e: TimeoutCancellationException) {
+                detach(id)
+                throw FlutterError(XrErrorCodes.UNSUPPORTED, "Saving the anchor took over ${PERSIST_TIMEOUT_MS / 1000} s; try again once tracking is steady.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                detach(id)
+                throw FlutterError(XrErrorCodes.UNSUPPORTED, "Saving the anchor failed: ${e.message}")
+            }
+        }
         val marked = label != null && activity != null && showMarker(activity, placed, id, label)
-        Log.i(TAG, "Anchor $id created (${anchors.size} open${if (marked) ", with marker" else ""})")
-        return anchorMessage(id, anchor)
+        Log.i(TAG, "Anchor $id created (${anchors.size} open${if (marked) ", with marker" else ""}${placed.persistentId?.let { ", saved as $it" } ?: ""})")
+        return anchorMessage(id, placed)
+    }
+
+    /**
+     * Loads saved anchor [persistentId] and waits up to [timeoutMs] for it
+     * to track. Null when nothing is saved under that id, or when the
+     * device doesn't recognise the place in time (the anchor is released).
+     */
+    suspend fun restoreAnchor(persistentId: String, timeoutMs: Long): AnchorMessage? {
+        ensurePersistence()
+        val uuid = try {
+            UUID.fromString(persistentId)
+        } catch (e: IllegalArgumentException) {
+            throw FlutterError(XrErrorCodes.NOT_FOUND, "\"$persistentId\" is not an anchor id.")
+        }
+        anchors.entries.firstOrNull { it.value.persistentId == persistentId }?.let {
+            return anchorMessage(it.key, it.value)
+        }
+        val result = try {
+            Anchor.load(session, uuid)
+        } catch (e: AnchorInvalidUuidException) {
+            Log.i(TAG, "No saved anchor $persistentId")
+            return null
+        } catch (e: SecurityException) {
+            throw permissionError("Restoring an anchor", e)
+        } catch (e: IllegalStateException) {
+            throw FlutterError(XrErrorCodes.UNSUPPORTED, "Restoring an anchor failed: ${e.message}")
+        }
+        val anchor = (result as? AnchorCreateSuccess)?.anchor ?: run {
+            Log.i(TAG, "Restoring anchor $persistentId failed: ${result.javaClass.simpleName}")
+            return null
+        }
+        val started = System.nanoTime()
+        val tracking = withTimeoutOrNull(timeoutMs) {
+            anchor.state.first { it.trackingState == TrackingState.TRACKING }
+        } != null
+        val waited = (System.nanoTime() - started) / 1_000_000
+        if (!tracking) {
+            Log.i(TAG, "Anchor $persistentId loaded but not recognised within $timeoutMs ms (${anchor.state.value.trackingState}); released")
+            try {
+                anchor.detach()
+            } catch (e: Exception) {
+                Log.w(TAG, "Releasing anchor $persistentId failed", e)
+            }
+            return null
+        }
+        val id = UUID.randomUUID().toString()
+        val placed = Placed(anchor).also { it.persistentId = persistentId }
+        anchors[id] = placed
+        Log.i(TAG, "Anchor $persistentId restored as $id, tracking after $waited ms")
+        return anchorMessage(id, placed)
+    }
+
+    fun unpersistAnchor(persistentId: String) {
+        ensurePersistence()
+        val uuid = try {
+            UUID.fromString(persistentId)
+        } catch (e: IllegalArgumentException) {
+            throw FlutterError(XrErrorCodes.NOT_FOUND, "\"$persistentId\" is not an anchor id.")
+        }
+        try {
+            Anchor.unpersist(session, uuid)
+        } catch (e: AnchorInvalidUuidException) {
+            throw FlutterError(XrErrorCodes.NOT_FOUND, "No saved anchor $persistentId.")
+        } catch (e: SecurityException) {
+            throw permissionError("Deleting a saved anchor", e)
+        }
+        anchors.values.filter { it.persistentId == persistentId }.forEach { it.persistentId = null }
+        Log.i(TAG, "Saved anchor $persistentId deleted")
+    }
+
+    fun persistedAnchorIds(): List<String> {
+        ensurePersistence()
+        return try {
+            Anchor.getPersistedAnchorUuids(session).map { it.toString() }
+        } catch (e: SecurityException) {
+            throw permissionError("Listing saved anchors", e)
+        }
+    }
+
+    private fun ensurePersistence() {
+        if (persistenceOn) return
+        configure("Anchor persistence") { it.setAnchorPersistence(AnchorPersistenceMode.LOCAL) }
+        persistenceOn = true
     }
 
     /**
@@ -233,7 +425,7 @@ internal class TrackingHost(
         }
     }
 
-    fun anchor(id: String): AnchorMessage? = anchors[id]?.let { anchorMessage(id, it.anchor) }
+    fun anchor(id: String): AnchorMessage? = anchors[id]?.let { anchorMessage(id, it) }
 
     /** Detaches anchor [id], or every anchor when [id] is null. */
     fun detach(id: String? = null) {
@@ -257,9 +449,9 @@ internal class TrackingHost(
 
     fun close() = detach()
 
-    private fun anchorMessage(id: String, anchor: Anchor): AnchorMessage {
-        val state = anchor.state.value
-        return AnchorMessage(id, toMessage(state.pose), toMessage(state.trackingState))
+    private fun anchorMessage(id: String, placed: Placed): AnchorMessage {
+        val state = placed.anchor.state.value
+        return AnchorMessage(id, toMessage(state.pose), toMessage(state.trackingState), placed.persistentId)
     }
 
     private fun configure(label: String, change: (Config.Builder) -> Unit) {
@@ -288,6 +480,8 @@ internal class TrackingHost(
         const val TAG = "XrKit"
         const val FIRST_POSE_TIMEOUT_MS = 2_000L
         const val FIRST_PLANES_TIMEOUT_MS = 3_000L
+        const val FIRST_QR_TIMEOUT_MS = 2_000L
+        const val PERSIST_TIMEOUT_MS = 10_000L
         const val MARKER_W = 360
         const val MARKER_H = 140
 

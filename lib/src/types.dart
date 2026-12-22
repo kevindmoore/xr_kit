@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// Bridge schema version. Must match `XrKitPlugin.SCHEMA_VERSION` in Kotlin.
-const int kXrKitSchemaVersion = 7;
+const int kXrKitSchemaVersion = 11;
 
 /// Spatial mode of the current Activity.
 enum XrSpaceMode {
@@ -208,6 +208,39 @@ enum XrPanelRenderMode {
 /// toolbar. The user can still move it with its own handle.
 enum XrPanelPlacement { right, left, above, below }
 
+/// What an experimental panel is attached to.
+enum XrPanelParent {
+  /// The main panel: the panel follows when the main panel moves, and its
+  /// pose is relative to the main panel.
+  mainPanel,
+
+  /// The activity space: the panel stays where it is when the main panel
+  /// moves, and its pose is in activity space.
+  activitySpace,
+
+  /// An anchor: the panel stays at that place in the room, follows the
+  /// anchor as tracking refines it, and its pose is in the anchor's space.
+  anchor,
+}
+
+/// How the display shows app content against the real world.
+enum XrDisplayBlendMode {
+  /// See-through glasses such as the XREAL Aura: light is added to the
+  /// view of the room, so black is transparent and dark colours look faint.
+  /// Use bright colours.
+  additive,
+
+  /// An opaque headset: content covers what is behind it, and the room is
+  /// shown through cameras (passthrough).
+  alphaBlend,
+
+  /// No XR display, e.g. a phone.
+  noDisplay,
+
+  /// The device didn't say.
+  unknown,
+}
+
 /// Smallest and largest side, in pixels, for an experimental panel.
 const int kXrPanelMinPx = 64;
 const int kXrPanelMaxPx = 4096;
@@ -229,6 +262,8 @@ class XrExperimentalPanel {
     required this.heightPx,
     required this.renderMode,
     this.placement = XrPanelPlacement.right,
+    this.parent = XrPanelParent.mainPanel,
+    this.anchorId,
   });
 
   /// The id the panel was opened with.
@@ -241,8 +276,15 @@ class XrExperimentalPanel {
   final XrPanelRenderMode renderMode;
   final XrPanelPlacement placement;
 
+  /// What the panel is attached to, and so the space of its pose.
+  final XrPanelParent parent;
+
+  /// The anchor it is attached to, for [XrPanelParent.anchor].
+  final String? anchorId;
+
   @override
   String toString() =>
       'XrExperimentalPanel($id, ${renderMode.name}, ${placement.name}, '
+      'in ${parent.name}, '
       '${widthPx}x$heightPx, first frame ${startup.inMilliseconds} ms)';
 }
